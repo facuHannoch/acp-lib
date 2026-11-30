@@ -4,7 +4,7 @@
 //
 // Native conversations read the harness's milestones (push accepted, turn take, `items_receipt`).
 // ACP conversations approximate: `taken` and `delivered` when the prompt is sent, `seen` at the
-// provider's first output.
+// sent point (delivered and seen are promoted together).
 
 /** Forward steps, in order, then the two end states. */
 export type MessageStatus = "queued" | "received" | "taken" | "delivered" | "seen" | "withdrawn" | "failed";
@@ -18,6 +18,24 @@ export interface MessageStatusEvent {
 }
 
 const FORWARD: readonly MessageStatus[] = ["queued", "received", "taken", "delivered", "seen"];
+
+/** Shared monotonic transition rules for live tracking and durable updates. */
+export function canAdvanceMessageStatus(current: MessageStatus | undefined, next: MessageStatus): boolean {
+  if (!current) return true;
+  if (current === next || current === "withdrawn" || current === "failed") return false;
+  if (next === "failed") return current !== "seen";
+  if (next === "withdrawn") return FORWARD.indexOf(current) < FORWARD.indexOf("taken");
+  return FORWARD.indexOf(next) > FORWARD.indexOf(current);
+}
+
+/** Execution may have succeeded even though its final delivery-state write failed. */
+export class MessagePersistenceError extends Error {
+  constructor(readonly persistenceError: unknown, readonly result?: import("./agent-conversation-contracts.ts").AgentSessionPromptResult,
+    readonly executionError?: unknown) {
+    super("Failed to persist message delivery state; execution may already have completed", { cause: persistenceError });
+    this.name = "MessagePersistenceError";
+  }
+}
 
 /**
  * Tracks the conversation's own messages. Statuses only move forward; skipped steps are reported in
@@ -60,7 +78,7 @@ export class MessageStatusTracker {
   /** Move forward to `status`, reporting each skipped step. No effect backwards or after an end state. */
   advance(id: string, status: Exclude<MessageStatus, "withdrawn" | "failed">): void {
     const current = this.#status.get(id);
-    if (current === undefined || current === "withdrawn" || current === "failed") return;
+    if (current === undefined || !canAdvanceMessageStatus(current, status)) return;
     const from = FORWARD.indexOf(current);
     const to = FORWARD.indexOf(status);
     for (let step = from + 1; step <= to; step++) this.#set(id, FORWARD[step]!);
@@ -69,9 +87,7 @@ export class MessageStatusTracker {
   /** End states. `failed` only before `seen`: once seen, the prompt's result says how the turn ended. */
   end(id: string, status: "withdrawn" | "failed"): void {
     const current = this.#status.get(id);
-    if (current === undefined || current === "withdrawn" || current === "failed" || current === "seen") return;
-    // Withdrawal is possible only before a turn took the message.
-    if (status === "withdrawn" && FORWARD.indexOf(current) >= FORWARD.indexOf("taken")) return;
+    if (current === undefined || !canAdvanceMessageStatus(current, status)) return;
     this.#set(id, status);
   }
 

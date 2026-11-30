@@ -1389,3 +1389,22 @@ function meteringRecord(
 function now(): string {
   return new Date().toISOString();
 }
+
+
+test("latest user delivery updates preserve identity, sequence, and insertion idempotency", async () => {
+  const { backend, agentSessionId } = await openBackend();
+  const conversationId = createAgentConversationId();
+  await backend.conversations.create({ agentSessionId, agentConversationId: conversationId });
+  const input = { ...message(agentSessionId, conversationId, "admitted:user", "user", "hello", IMPLICIT_USER_PARTICIPANT_ID),
+    inputMessageId: "admitted", deliveryStatus: "queued" as const, consumerMetadata: { hub_message: { messageId: "hub-1" } } };
+  const original = await backend.records.append(input);
+  expect(await backend.messages.updateDeliveryStatus(conversationId, "missing", "seen")).toBe("missing");
+  expect(await backend.messages.updateDeliveryStatus(conversationId, "admitted", "seen")).toBe("updated");
+  expect(await backend.messages.updateDeliveryStatus(conversationId, "admitted", "received")).toBe("unchanged");
+  expect(await backend.messages.updateDeliveryStatus(conversationId, "admitted", "failed")).toBe("unchanged");
+  expect(await backend.records.append(input)).toEqual({ ...original, deliveryStatus: "seen" });
+  await expect(backend.records.append({ ...input, content: "different" })).rejects.toBeInstanceOf(PersistenceConflictError);
+  const page = await backend.messages.list(conversationId);
+  expect(page.messages).toEqual([{ ...original, deliveryStatus: "seen" }]);
+  expect((await backend.conversations.get(conversationId))?.latestSequence).toBe(original.sequence);
+});

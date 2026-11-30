@@ -51,8 +51,14 @@ import { isMediaPart, type ResolvedPart } from "../media/parts.ts";
 import type { MediaStore } from "../media/store.ts";
 
 export class PersistedConversationLifecycle implements AgentConversationOwnerLifecycle {
+  private readonly capturedInputs = new Set<string>();
+  async recordMessageStatus(id: string, status: import("../message-status.ts").MessageStatus): Promise<void> {
+    if (!this.capturedInputs.has(id)) return;
+    const result = await this.agent.persistence.messages.updateDeliveryStatus(this.conversationId, id, status);
+    if (result === "missing") throw new Error(`Missing captured input ${id}`);
+  }
   private readonly admitted = new Map<string, { resolved: readonly ResolvedPart[]; participant: ParticipantRef }>();
-  releaseInput(id: string): void { this.admitted.delete(id); }
+  releaseInput(id: string): void { this.admitted.delete(id); this.capturedInputs.delete(id); }
   private readonly outputMedia = new WeakMap<object, string>();
   private readonly deliveredMessages = new Map<string, { ids: readonly string[]; throughSequence: number }>();
   get reminders() { return this.agent.reminders; }
@@ -121,6 +127,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
         kind: "message",
         timestamp: new Date().toISOString(),
         inputMessageId: part.id,
+        deliveryStatus: "queued",
         role: "user",
         participantId: participants[index]!.id,
         ...(part.consumerMetadata !== undefined ? { consumerMetadata: part.consumerMetadata } : {}),
@@ -130,6 +137,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
       await this.persistObservationsInTransaction(scope, userRecords, true, records);
     });
     for (const [index, part] of parts.entries()) this.admitted.set(part.id, { resolved: resolved[index]!, participant: participants[index]! });
+    for (const record of records) if (record.kind === "message" && record.inputMessageId) this.capturedInputs.add(record.inputMessageId);
     this.agent.publishCommittedRecords(records);
     if (this.settings.auditLog) this.agent.audit?.notifyPending();
     await this.updateIdentity(records);

@@ -122,7 +122,7 @@ import type {
   TranscriptHeaderRecord,
 } from "./persistence/records.ts";
 import { TranscriptPersistenceRuntime } from "./persistence/transcript-runtime.ts";
-import { MessageStatusTracker } from "./message-status.ts";
+import { MessageStatusTracker, MessagePersistenceError } from "./message-status.ts";
 import {
   RegistryPersistenceRuntime,
   type PersistenceStateRuntime,
@@ -465,6 +465,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
   private _participants: ParticipantRef[];
   private readonly permissions = new ConversationPermissions(event => this.emit(event), () => this.log, this, () => this.controllerDefaults);
   private ownerRecordWrite: Promise<void> = Promise.resolve();
+  private readonly statusWrites = new Map<string, Promise<void>>();
   private admissionWrite: Promise<void> = Promise.resolve();
   private readonly admissions = new Map<string, { promise: Promise<void>; cancelled: boolean; item: PromptQueueItem }>();
 
@@ -1992,14 +1993,25 @@ export class AgentConversation implements AgentClient, Bridgeable {
     const id = this.mintTurnId();
     const promise = new Promise<AgentSessionPromptResult>((resolve, reject) => {
       let settling = false;
+      let settledResult: AgentSessionPromptResult | undefined;
+      let settledError: unknown;
       const settle = (finish: () => void) => {
         if (settling) return;
         settling = true;
         const admission = this.admissions.get(id);
         void (admission?.promise ?? Promise.resolve()).catch(() => undefined).then(() => {
+          return this.statusWrites.get(id);
+        }).then(() => {
           this.ownerLifecycle?.releaseInput?.(id);
           this.admissions.delete(id);
+          this.statusWrites.delete(id);
           finish();
+        }, error => {
+          this.markManagedPersistenceUnhealthy();
+          this.ownerLifecycle?.releaseInput?.(id);
+          this.admissions.delete(id);
+          this.statusWrites.delete(id);
+          reject(new MessagePersistenceError(error, settledResult, settledError));
         });
       };
       if (this.phase === "stopped") {
@@ -2037,11 +2049,13 @@ export class AgentConversation implements AgentClient, Bridgeable {
           this.acceptedMessages.delete(id);
           // Settled as cancelled before any turn took it: withdrawn (the tracker ignores it once taken).
           if (result.status === "cancelled") this.messageStatus.end(id, "withdrawn");
+          settledResult = result;
           settle(() => resolve(result));
         },
         reject: (error) => {
           this.acceptedMessages.delete(id);
           this.messageStatus.end(id, "failed");
+          settledError = error;
           settle(() => reject(error));
         },
       };
@@ -4069,6 +4083,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
         failures.push(error);
       }
       await this.admissionWrite;
+      await Promise.allSettled(this.statusWrites.values());
       await this.ownerRecordWrite.catch((error) => {
         this.log.warn("owned_runtime_persistence_failed", { error: String(error) });
       });
@@ -4441,11 +4456,20 @@ export class AgentConversation implements AgentClient, Bridgeable {
    * delivered, the provider's first output means seen.
    */
   private observeMessageStatus(event: AgentSessionEvent): void {
+    if (event.kind === "message_status" && this.ownerLifecycle?.recordMessageStatus) {
+      const admission = this.admissions.get(event.id);
+      if (admission) {
+        const write = (this.statusWrites.get(event.id) ?? admission.promise.catch(() => undefined))
+          .then(() => this.ownerLifecycle!.recordMessageStatus!(event.id, event.status));
+        this.statusWrites.set(event.id, write);
+        void write.catch(() => this.markManagedPersistenceUnhealthy());
+      }
+    }
     const native = this.controller?.conversationCapabilities?.supervision === "backend";
     if (event.kind === "turn_started") {
       const ids = event.cause.messageIds ?? [];
       this.messageStatus.link(event.turnId, ids);
-      for (const id of ids) this.messageStatus.advance(id, native ? "taken" : "delivered");
+      for (const id of ids) this.messageStatus.advance(id, native ? "taken" : "seen");
     } else if (event.kind === "items_receipt") {
       this.messageStatus.link(event.turnId, event.itemIds);
       for (const id of event.itemIds) this.messageStatus.advance(id, event.milestone);

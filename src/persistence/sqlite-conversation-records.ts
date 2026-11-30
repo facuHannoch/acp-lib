@@ -52,8 +52,8 @@ export function insertConversationRecordDetail(
       run(database,
         `INSERT INTO conversation_messages(
           record_row_id, role, participant_id, content_text, content_json, status, search_text,
-          consumer_metadata_json, logical_message_id, input_message_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          consumer_metadata_json, logical_message_id, input_message_id, delivery_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         rowId,
         record.role,
         record.participantId ?? null,
@@ -64,6 +64,7 @@ export function insertConversationRecordDetail(
         encodeJson(record.consumerMetadata),
         record.logicalMessageId ?? null,
         record.inputMessageId ?? null,
+        record.deliveryStatus ?? null,
       );
       return;
     }
@@ -263,7 +264,8 @@ export function sameConversationRecord(
   const { sequence: _sequence, ...withoutSequence } = persisted;
   // A record that names its operation only in `metadata` reads back with `operationId` filled in.
   const operationId = operationIdFromRecord(candidate);
-  return stableJson(withoutSequence) === stableJson(operationId ? { ...candidate, operationId } : candidate);
+  const immutable = (record: object) => { const { deliveryStatus: _status, ...rest } = record as { deliveryStatus?: unknown }; return rest; };
+  return stableJson(immutable(withoutSequence)) === stableJson(immutable(operationId ? { ...candidate, operationId } : candidate));
 }
 
 const DETAIL_TABLES: Readonly<Record<ConversationRecordKind, string>> = Object.freeze({
@@ -309,6 +311,7 @@ function recordFromRows(
           ? { logicalMessageId: string(detail.logical_message_id) }
           : {}),
         ...(detail.input_message_id != null ? { inputMessageId: string(detail.input_message_id) } : {}),
+        ...(detail.delivery_status != null ? { deliveryStatus: string(detail.delivery_status) as import("../message-status.ts").MessageStatus } : {}),
         content: decodeContent(detail.content_text, detail.content_json),
         ...(detail.status !== null ? { status: string(detail.status) as "in_progress" | "completed" | "cancelled" | "failed" } : {}),
       });

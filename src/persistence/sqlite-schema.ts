@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite";
 import { contentText } from "../media/content.ts";
 import type { PersistedContent } from "./backend.ts";
 
-export const SQLITE_AGENT_SCHEMA_VERSION = 23;
+export const SQLITE_AGENT_SCHEMA_VERSION = 24;
 
 const WORKERS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS workers (
@@ -193,6 +193,7 @@ CREATE TABLE IF NOT EXISTS conversation_messages (
   consumer_metadata_json TEXT CHECK (consumer_metadata_json IS NULL OR json_valid(consumer_metadata_json)),
   logical_message_id TEXT,
   input_message_id TEXT,
+  delivery_status TEXT CHECK (delivery_status IS NULL OR delivery_status IN ('queued', 'received', 'taken', 'delivered', 'seen', 'withdrawn', 'failed', 'sent')),
   CHECK ((content_text IS NULL) <> (content_json IS NULL)),
   CHECK (content_json IS NULL OR json_valid(content_json))
 );
@@ -690,7 +691,7 @@ export function migrateSqliteAgentSchema(database: Database): void {
         "SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations",
       ).get()?.version ?? 0)
     : 0;
-  if (existing !== 0 && ![8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, SQLITE_AGENT_SCHEMA_VERSION].includes(existing)) {
+  if (existing !== 0 && ![8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, SQLITE_AGENT_SCHEMA_VERSION].includes(existing)) {
     throw new Error(
       `SQLite agent schema ${existing} is incompatible with ${SQLITE_AGENT_SCHEMA_VERSION}; recreate the database`,
     );
@@ -794,9 +795,11 @@ export function migrateSqliteAgentSchema(database: Database): void {
         database.exec("ALTER TABLE metering_records ADD COLUMN native_metering_proof_json TEXT");
       }
       if (version < 22) database.exec(REMINDER_SCHEMA);
-      if (version > 0 && version < 23) database.exec("ALTER TABLE conversation_messages ADD COLUMN input_message_id TEXT");
-      database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS conversation_messages_input_idx
+      const messageColumns = database.query<{ name: string }, []>("PRAGMA table_info(conversation_messages)").all().map(column => column.name);
+      if (!messageColumns.includes("input_message_id")) database.exec("ALTER TABLE conversation_messages ADD COLUMN input_message_id TEXT");
+      database.exec(`CREATE INDEX IF NOT EXISTS conversation_messages_input_idx
         ON conversation_messages(input_message_id) WHERE input_message_id IS NOT NULL`);
+      if (!messageColumns.includes("delivery_status")) database.exec("ALTER TABLE conversation_messages ADD COLUMN delivery_status TEXT");
       if (version < SQLITE_AGENT_SCHEMA_VERSION) {
         database.query<unknown, [number, string]>(
           "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",

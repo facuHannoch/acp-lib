@@ -810,3 +810,5 @@ export type { ReminderCreate, ReminderEdit, ReminderView, ReminderEvent } from "
 
 export type { InferenceRelayGrant, InferenceRelayGrantProvider, InferenceRelayGrantProviderResult, InferenceRelayOpenFailure } from "./native/inference-relay.ts";
 export type { McpRuntimeHeaders, McpRuntimeHeadersProvider, NativeInputPolicy, NativeMcpStatus } from "./native/mcp.ts";
+
+export { MessagePersistenceError } from "./message-status.ts";

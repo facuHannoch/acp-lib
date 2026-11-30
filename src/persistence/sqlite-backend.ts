@@ -1,3 +1,4 @@
+import { canAdvanceMessageStatus, type MessageStatus } from "../message-status.ts";
 import { createSqliteReminderPersistence } from "./sqlite-reminders.ts";
 import type { ReminderPersistence } from "./reminders.ts";
 import { serializeNativeMeteringProof } from "../metering/native/proof.ts";
@@ -993,6 +994,11 @@ class SqliteConversationRecordPersistence implements ConversationRecordPersisten
       throw new PersistenceConflictError(`record id already exists with different content: ${normalized.recordId}`);
     }
 
+    if (normalized.kind === "message" && normalized.inputMessageId) {
+      const duplicate = this.database.query(`SELECT 1 FROM conversation_messages m JOIN conversation_records r ON r.row_id = m.record_row_id
+        WHERE r.agent_conversation_id = ? AND m.input_message_id = ?`).get(normalized.agentConversationId, normalized.inputMessageId);
+      if (duplicate) throw new PersistenceConflictError("input message already recorded in this conversation");
+    }
     const next = this.database.query<{ sequence: number }, [string, string]>(
       `UPDATE conversations
        SET latest_sequence = latest_sequence + 1, updated_at = ?
@@ -1029,6 +1035,21 @@ class SqliteConversationRecordPersistence implements ConversationRecordPersisten
 
 class SqliteConversationMessagePersistence implements ConversationMessagePersistence {
   constructor(private readonly database: Database) {}
+
+  async updateDeliveryStatus(conversationId: AgentConversationId, inputMessageId: string, status: MessageStatus) {
+    if (!["queued", "received", "taken", "delivered", "seen", "withdrawn", "failed"].includes(status)) throw new Error("invalid user delivery status");
+    return this.database.transaction(() => {
+      const row = this.database.query<{ record_row_id: number; delivery_status: MessageStatus | null }, [string, string]>(`
+        SELECT m.record_row_id, m.delivery_status FROM conversation_messages m
+        JOIN conversation_records r ON r.row_id = m.record_row_id
+        WHERE r.agent_conversation_id = ? AND m.input_message_id = ? AND m.role = 'user'`).get(conversationId, inputMessageId);
+      if (!row) return "missing" as const;
+      if (!canAdvanceMessageStatus(row.delivery_status ?? undefined, status)) return "unchanged" as const;
+      this.database.query("UPDATE conversation_messages SET delivery_status = ? WHERE record_row_id = ?").run(status, row.record_row_id);
+      return "updated" as const;
+    }).immediate();
+  }
+
 
   async list(
     agentConversationId: AgentConversationId,

@@ -107,6 +107,7 @@ export interface MessageRecord extends ConversationRecordEnvelope<"message"> {
   readonly role: "assistant" | "user";
   /** Original prompt identity, independent of scheduling/turn identity. */
   readonly inputMessageId?: string;
+  readonly deliveryStatus?: import("../message-status.ts").MessageStatus;
   /** Stable identity shared by the snapshots and final revision of one assistant message. */
   readonly logicalMessageId?: string;
   /** The local agent is implied when omitted on an assistant message. */
@@ -631,7 +632,11 @@ export interface ConversationRecordPersistence {
   ): Promise<RecentRecordPage>;
 }
 
+export type DeliveryUpdateResult = "updated" | "unchanged" | "missing";
+
 export interface ConversationMessagePersistence {
+  updateDeliveryStatus(conversationId: AgentConversationId, inputMessageId: string,
+    status: import("../message-status.ts").MessageStatus): Promise<DeliveryUpdateResult>;
   list(
     agentConversationId: AgentConversationId,
     options?: MessageListOptions,

@@ -93,6 +93,7 @@ export interface AgentConversationOwnerLifecycle {
   recoverInPlace?(error: unknown): Promise<void>;
   admitPrompt?(input: OwnedPromptInput): Promise<void>;
   releaseInput?(id: string): void;
+  recordMessageStatus?(id: string, status: import("./message-status.ts").MessageStatus): Promise<void>;
   beforePrompt(input: OwnedPromptInput): Promise<OwnedPromptPreparation>;
   /** The participant that history imported from an adopted provider session is attributed to. */
   importParticipant?(): Promise<ParticipantRef>;
