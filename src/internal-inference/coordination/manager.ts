@@ -59,7 +59,7 @@ export interface DefaultInternalInferenceManagerConfig {
    * (such as conversation-checkpoint `native_action` records) through the same committed
    * record stream as every other Agent-owned record.
    */
-  readonly onCommittedRecords?: (records: readonly ConversationRecord[]) => void;
+  readonly onCommittedRecords?: (records: readonly ConversationRecord[]) => void | Promise<void>;
 }
 
 /** Agent-scoped durable scheduler. Purpose-specific artifact transactions remain strategies' responsibility. */
@@ -352,7 +352,7 @@ export class DefaultInternalInferenceManager implements InternalInferenceManager
               : {}),
         });
       });
-      if (appended.length > 0) this.config.onCommittedRecords?.(appended);
+      if (appended.length > 0) await this.config.onCommittedRecords?.(appended);
       this.publishAttempt(completed);
       await this.refreshRun(attempt.rootInternalInferenceId);
       await this.pruneTerminal();

@@ -51,6 +51,24 @@ import { isMediaPart, type ResolvedPart } from "../media/parts.ts";
 import type { MediaStore } from "../media/store.ts";
 
 export class PersistedConversationLifecycle implements AgentConversationOwnerLifecycle {
+  private readonly uncapturedAssistant = new Set<string>();
+  private readonly capturedAssistant = new Set<string>();
+  private trackAssistantCapture(records: readonly NewConversationRecord[], persisted: readonly ConversationRecord[]): void {
+    for (const record of persisted) if (record.kind === "message" && record.role === "assistant" && record.logicalMessageId) {
+      this.capturedAssistant.add(record.logicalMessageId);
+      this.uncapturedAssistant.delete(record.logicalMessageId);
+    }
+    for (const record of records) if (record.kind === "message" && record.role === "assistant" && record.logicalMessageId
+      && !this.capturedAssistant.has(record.logicalMessageId)) this.uncapturedAssistant.add(record.logicalMessageId);
+  }
+  async acknowledgeAssistantMessage(id: string, status: "received" | "seen") {
+    if (this.uncapturedAssistant.has(id)) return "not-tracked" as const;
+    return this.agent.persistence.messages.acknowledgeAssistantMessage(this.conversationId, id, status);
+  }
+  async getAssistantMessageDeliveryStatus(id: string) {
+    if (this.uncapturedAssistant.has(id)) return { kind: "not-tracked" as const };
+    return this.agent.persistence.messages.getAssistantMessageDeliveryStatus(this.conversationId, id);
+  }
   private readonly capturedInputs = new Set<string>();
   async recordMessageStatus(id: string, status: import("../message-status.ts").MessageStatus): Promise<void> {
     if (!this.capturedInputs.has(id)) return;
@@ -58,7 +76,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     if (result === "missing") throw new Error(`Missing captured input ${id}`);
   }
   private readonly admitted = new Map<string, { resolved: readonly ResolvedPart[]; participant: ParticipantRef }>();
-  releaseInput(id: string): void { this.admitted.delete(id); this.capturedInputs.delete(id); }
+  releaseInput(id: string): void { this.admitted.delete(id); }
   private readonly outputMedia = new WeakMap<object, string>();
   private readonly deliveredMessages = new Map<string, { ids: readonly string[]; throughSequence: number }>();
   get reminders() { return this.agent.reminders; }
@@ -125,7 +143,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
         agentSessionId: this.agent.id,
         agentConversationId: this.conversationId,
         kind: "message",
-        timestamp: new Date().toISOString(),
+        timestamp: input.timestamp ?? new Date().toISOString(),
         inputMessageId: part.id,
         deliveryStatus: "queued",
         role: "user",
@@ -138,7 +156,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     });
     for (const [index, part] of parts.entries()) this.admitted.set(part.id, { resolved: resolved[index]!, participant: participants[index]! });
     for (const record of records) if (record.kind === "message" && record.inputMessageId) this.capturedInputs.add(record.inputMessageId);
-    this.agent.publishCommittedRecords(records);
+    await this.agent.publishCommittedRecords(records);
     if (this.settings.auditLog) this.agent.audit?.notifyPending();
     await this.updateIdentity(records);
   }
@@ -206,6 +224,8 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
       status: ends[index] ? "completed" : status,
       metadata: JSON.stringify({
         operationId: input.operationId,
+        ...(status === "completed" && !this.agent.persistence.outOfBandDelivery && this.deliveredMessages.has(input.operationId)
+          ? { outOfBandThroughSequence: this.deliveredMessages.get(input.operationId)!.throughSequence } : {}),
         ...(message.messageId ? { providerMessageId: message.messageId } : {}),
       }),
     }));
@@ -263,7 +283,8 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     if (status === "completed") for (const id of deliveredIds) pendingOutOfBandParts(this.agent).delete(id);
     this.deliveredMessages.delete(input.operationId);
     for (const [part, ref] of pending) this.outputMedia.set(part, ref);
-    this.agent.publishCommittedRecords(persisted);
+    this.trackAssistantCapture(records, persisted);
+    await this.agent.publishCommittedRecords(persisted);
     if (this.settings.auditLog) this.agent.audit?.notifyPending();
     const commit: OwnedPromptCommitResult = Object.freeze({
       ...(providerAttachment ? { providerAttachment } : {}),
@@ -349,6 +370,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     const persisted = parts
       ? await this.persistMessagesWithParts([record], [parts], !streamingSnapshot)
       : await this.persistObservations([record], !streamingSnapshot);
+    this.trackAssistantCapture([record], persisted);
     if (!streamingSnapshot) await this.updateIdentity(persisted);
   }
 
@@ -390,7 +412,8 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
       await terminal?.(scope);
     });
     for (const [part, ref] of pending) this.outputMedia.set(part, ref);
-    this.agent.publishCommittedRecords(persisted);
+    this.trackAssistantCapture(records, persisted);
+    await this.agent.publishCommittedRecords(persisted);
     if (audit && this.settings.auditLog) this.agent.audit?.notifyPending();
     return persisted;
   }
@@ -433,7 +456,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
         }, this.settings.auditLog);
       }
     });
-    if (reference) this.agent.publishCommittedRecords([reference]);
+    if (reference) await this.agent.publishCommittedRecords([reference]);
     if (this.settings.auditLog) this.agent.audit?.notifyPending();
     if (reference) await this.updateIdentity([reference]);
   }

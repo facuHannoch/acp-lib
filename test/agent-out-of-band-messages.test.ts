@@ -247,3 +247,12 @@ async function waitFor(check: () => Promise<boolean>): Promise<void> {
   }
   throw new Error("timed out waiting for condition");
 }
+
+test("out-of-band delivery fallback does not rely on admission records having operation IDs", async () => {
+  const agent = await open();
+  Object.defineProperty(agent.persistence, "outOfBandDelivery", { value: undefined });
+  const conversation = await agent.conversations.create();
+  await agent.conversations.appendAssistantMessage(conversation.id, { text: "FALLBACK_NOTICE" });
+  expect(echoed((await conversation.prompt("first")).text)).toContain("FALLBACK_NOTICE");
+  expect(echoed((await conversation.prompt("second")).text)).not.toContain("FALLBACK_NOTICE");
+}, 20_000);

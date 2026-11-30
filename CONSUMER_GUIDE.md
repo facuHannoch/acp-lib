@@ -533,12 +533,53 @@ async function promptWithStatus(
 
 - **Native conversations** use the harness's milestones: `received` when its inbox accepted the
   message, `taken` when a turn took it, `delivered` and `seen` from its `items_receipt` evidence.
-- **ACP conversations** approximate: `received`, `taken` and `delivered` together when the prompt is
-  sent, `seen` at the provider's first output (it started answering, not proof it read the message).
+- **ACP conversations** approximate: `received`, `taken`, `delivered`, and `seen` are promoted together
+  at provider dispatch, after recovery and dispatch hooks. This is not proof the model read the message.
 - A status only moves forward; skipped steps are still reported in order.
 - `failed` means it never reached `seen`; a seen message whose turn fails stays `seen`, and the
   prompt's result says how the turn ended. `withdrawn` is only possible before a take.
-- Live only: statuses aren't restored after a restart. The other message events are unchanged.
+- Agent-owned conversations record each input at admission, in prompt-call order, before dispatch.
+  Queued and withdrawn messages remain in history. Each user record exposes `inputMessageId` and
+  latest `deliveryStatus`; history retains that status after reopening. Combined prompts retain
+  individual input-keyed record IDs. A user record need not have a turn `operationId`.
+- Status updates mutate the same row without changing its sequence. Use live events for updates;
+  refresh history after reconnect. Old records can have unknown status. Capture policies still apply.
+- Awaiting a handle waits for its admission and latest observed status writes. `MessagePersistenceError`
+  can carry a successful provider `result` and/or `executionError` when saving fails. Do not automatically
+  retry an executed prompt because saving its delivery state failed. Saved queued messages are not
+  automatically resent after restart.
+
+### Assistant delivery acknowledgements
+
+For captured assistant messages, acp-client persists `sent` immediately before publishing their
+committed record event on `agent.events`. The event includes the stable `logicalMessageId`.
+Raw token callbacks can arrive earlier and do not establish durable acknowledgement eligibility.
+A crash between saving sent and emission can leave sent without an observed event; it does not
+prove destination receipt.
+
+The consumer defines receipt/read semantics for its UI, notification destination, or other agent:
+
+```ts
+const result = await conversation.acknowledgeAssistantMessage(logicalMessageId, "received");
+await conversation.acknowledgeAssistantMessage(logicalMessageId, "seen");
+const state = await conversation.getAssistantMessageDeliveryStatus(logicalMessageId);
+```
+
+Acknowledgements return `updated`, `unchanged`, `missing`, `not-yet-published`, or `not-tracked`.
+Queries return `{ kind: "message", status? }`, `{ kind: "missing" }`, or `{ kind: "not-tracked" }`.
+They are conversation-scoped and durable before resolving. Seen implies received; duplicate or
+backward updates do nothing. Calls from committed-event callbacks are supported.
+
+One latest status lives on the latest persisted snapshot; later snapshots and finalization inherit
+it atomically. There is no per-token status work or separate status table. History exposes the
+latest value; raw/sequence-bounded snapshot reads can show older values. Delivery is independent
+of generation completion: seen during streaming does not prove later text or the final response
+was seen. There is one state per logical message, not per recipient/device/revision.
+
+Capture-excluded assistant output has no durable delivery state. Live known excluded messages
+return not-tracked; after restart they may be indistinguishable from unknown IDs. Detached
+conversations do not support these Agent-owned acknowledgement APIs. No delivery replay queue
+or automatic third-party transport instrumentation is provided.
 
 ### Provider notices: retries, warnings and failures
 

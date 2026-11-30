@@ -64,3 +64,35 @@ test("status persistence failure preserves the successful provider result", asyn
     expect(error.persistenceError.message).toBe("status disk failure");
   } finally { await rig.clean(); }
 }, 30_000);
+
+test("stop during admission retains withdrawn input and never pushes it", async () => {
+  const rig = await nativeRig();
+  const release = Promise.withResolvers<void>();
+  try {
+    const agent = await rig.open(), conversation = await agent.conversations.create();
+    const lifecycle = (conversation as unknown as { ownerLifecycle: AgentConversationOwnerLifecycle }).ownerLifecycle;
+    const admit = lifecycle.admitPrompt!.bind(lifecycle), entered = Promise.withResolvers<void>();
+    lifecycle.admitPrompt = async input => { entered.resolve(); await release.promise; await admit(input); };
+    let pushed = 0;
+    const push = agent.nativeHarness!.push.bind(agent.nativeHarness!);
+    agent.nativeHarness!.push = async input => { pushed++; return push(input); };
+    const handle = conversation.prompt("never dispatch");
+    await entered.promise;
+    const stopped = conversation.stop();
+    release.resolve();
+    await stopped;
+    expect((await handle).status).toBe("cancelled");
+    expect(pushed).toBe(0);
+    expect((await agent.persistence.messages.list(conversation.id)).messages[0]?.deliveryStatus).toBe("withdrawn");
+  } finally { release.resolve(); await rig.clean(); }
+}, 30_000);
+
+test("identity failure after admission preserves the failed message without provider dispatch", async () => {
+  const rig = await nativeRig();
+  try {
+    const agent = await rig.open({ identity: { load: async () => ({}), update: async () => { throw new Error("identity failed"); } } });
+    const conversation = await agent.conversations.create();
+    await expect(conversation.prompt("kept")).rejects.toThrow("identity failed");
+    expect((await agent.persistence.messages.list(conversation.id)).messages[0]).toMatchObject({ content: "kept", deliveryStatus: "failed" });
+  } finally { await rig.clean(); }
+}, 30_000);

@@ -96,7 +96,7 @@ function compileRecordKinds(
  *
  * Not durable, not replayable, and never a source of truth: SQLite remains authoritative.
  * A record is published only after the transaction that appended it commits, and every
- * physical append emits one notification, so evolving records produce one event per
+ * successful publication emits one notification per physical append, so evolving records produce one event per
  * revision. Consumers reconcile those by canonical identity exactly as a reload would.
  */
 export class CommittedRecordEventBus implements AgentEventBus {

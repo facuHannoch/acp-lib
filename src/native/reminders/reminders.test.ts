@@ -12,7 +12,7 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createMemoryReminderPersistence } from "../../persistence/reminders.ts";
 import { createSqliteReminderPersistence } from "../../persistence/sqlite-reminders.ts";
-import { migrateSqliteAgentSchema } from "../../persistence/sqlite-schema.ts";
+import { migrateSqliteAgentSchema, SQLITE_AGENT_SCHEMA_VERSION } from "../../persistence/sqlite-schema.ts";
 import { normalizeReminderSchedule, reminderExpiryPolicy, resolveReminderExpiry } from "./schedule.ts";
 import { ReminderService, reminderRequest, type ReminderEvent } from "./service.ts";
 
@@ -109,7 +109,7 @@ test("SQLite upgrades a populated schema 21 database in place", async () => {
       expect(await backend.reminders.list()).toEqual([]);
       using database = new Database(path);
       expect(database.query("SELECT version FROM schema_migrations ORDER BY version").all())
-        .toEqual([{ version: 21 }, { version: 22 }]);
+        .toEqual([{ version: 21 }, { version: SQLITE_AGENT_SCHEMA_VERSION }]);
     } finally {
       await backend.close();
     }
@@ -528,7 +528,7 @@ test("schema 22 reads a pre-routine one-off journal JSON row unchanged", async (
         schedule: { at: 180_000 }, scheduleAcceptedAt: 0, expiry: { at: 540_000, graceMs: 360_000 },
         expiryPolicy: { kind: "default" } },
     }));
-    expect(database.query("SELECT MAX(version) AS version FROM schema_migrations").get()).toEqual({ version: 22 });
+    expect(database.query("SELECT MAX(version) AS version FROM schema_migrations").get()).toEqual({ version: SQLITE_AGENT_SCHEMA_VERSION });
     const [row] = await repository.list();
     expect(reminderRequest(row!.changes[0]!)).toEqual({
       reminderId: "legacy", changeId: 1, op: "create",

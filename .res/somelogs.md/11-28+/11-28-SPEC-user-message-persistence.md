@@ -1,7 +1,7 @@
 # User-message admission and durable latest delivery status
 
 Date: 2026-11-28
-Status: proposed; implementation requires separate authorization
+Status: implemented on feat/durable-message-status (2026-11-30); validation and limitations in 11-30-LOG-user-message-persistence.md
 Scope: acp-client Agent-owned conversation persistence
 
 ## Model
@@ -112,7 +112,7 @@ Mutable status writes do not advance transcript append sequence. Connected consu
 
 ## User-message milestone evidence
 
-User-message statuses remain automatically managed by acp-client. Recording a message establishes queued, not backend receipt. Native milestones retain their current evidence: received on harness acceptance, taken on turn claim, and delivered/seen on provider receipts. For ACP, delivered and seen occur at the same promotion point: whenever ACP is promoted to delivered, immediately promote it to seen too. Do not wait for the first provider output to promote ACP to seen. Preserve ordered events for the skipped forward milestones and update the tests and documentation accordingly.
+User-message statuses remain automatically managed by acp-client. Recording a message establishes queued, not backend receipt. Native milestones retain their current evidence: received on harness acceptance, taken on turn claim, and delivered/seen on provider receipts. For ACP, promotion occurs at the supervised provider prompt barrier, after recovery, identity preparation, and dispatch hooks (not merely the scheduled turn_started event). Delivered and seen occur at the same promotion point: whenever ACP is promoted to delivered, immediately promote it to seen too. Do not wait for the first provider output to promote ACP to seen. Preserve ordered events for the skipped forward milestones and update the tests and documentation accordingly.
 
 ## Assistant-message delivery
 
@@ -221,3 +221,11 @@ Run TypeScript checks and focused status, owner, identity, steering, native chec
 4. Connect tracker transitions to in-place updates with race-safe registration and lifecycle drains.
 5. Add automatic assistant sent publication, consumer acknowledgement/query APIs, and atomic latest-snapshot status updates/carry-forward across assistant snapshots.
 6. Update consumers/tests for admission-time records and document user/assistant status meanings, ordering, streaming limitations, and restart semantics.
+
+## Implementation review notes (2026-11-30)
+
+Admission-time records are visible to checkpoint/recovery readers. Recovery tails and checkpoint source preparation exclude new user inputs not delivered/seen. Checkpoint coverage stops before an undelivered input still owned by the live runtime, preserving its later inclusion; abandoned pre-restart queued records do not permanently block coverage or trigger automatic replay. Legacy records without input identity retain existing interpretation.
+
+Custom backends without a dedicated out-of-band cursor repository use a committed assistant completion watermark, with the legacy operation-keyed fallback retained for old records. This avoids dependence on new user records carrying turn operation IDs.
+
+Assistant sent publication performs an indexed latest-snapshot status lookup in addition to insertion's carry-forward lookup. It only writes when establishing sent and never regresses acknowledgement state. Neither operation occurs per token/chunk. See the implementation log for unmeasured performance limits and the unrelated HTTPS test runtime failure.

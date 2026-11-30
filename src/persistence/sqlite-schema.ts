@@ -797,6 +797,7 @@ export function migrateSqliteAgentSchema(database: Database): void {
       if (version < 22) database.exec(REMINDER_SCHEMA);
       const messageColumns = database.query<{ name: string }, []>("PRAGMA table_info(conversation_messages)").all().map(column => column.name);
       if (!messageColumns.includes("input_message_id")) database.exec("ALTER TABLE conversation_messages ADD COLUMN input_message_id TEXT");
+      if (version > 0 && version < 24) database.exec("DROP INDEX IF EXISTS conversation_messages_input_idx");
       database.exec(`CREATE INDEX IF NOT EXISTS conversation_messages_input_idx
         ON conversation_messages(input_message_id) WHERE input_message_id IS NOT NULL`);
       if (!messageColumns.includes("delivery_status")) database.exec("ALTER TABLE conversation_messages ADD COLUMN delivery_status TEXT");

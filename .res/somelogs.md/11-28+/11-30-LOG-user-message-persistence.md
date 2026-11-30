@@ -24,3 +24,39 @@ Validation: TypeScript and 54 tests across status, admission, native withdrawal,
 Self-review/regressions: migration tests exposed duplicate-column errors when older-version fixtures retained newer columns; migrations now inspect actual columns before adding them. The step-1 input index was globally unique although identity is conversation-scoped; replaced it with an indexed lookup and transactional per-conversation duplicate enforcement. These issues are fixed in this commit. No known unintended regression remains in the checked suites.
 
 Testing gaps/limitations: no multi-process status writer stress test; atomic SQLite transaction behavior is covered through normal repository operations. Abrupt crashes retain only committed status writes. Reopened unfinished inputs are not reconciled automatically. Broad characterization/worker-recovery expectation updates remain for final integration. Assistant delivery acknowledgements are implemented in the next step.
+
+## Step 3 — assistant acknowledgements and final integration (2026-11-30)
+
+Implemented required assistant sent/acknowledge/query persistence methods and public conversation APIs. Sent is saved immediately before committed-record publication; event payloads carry the effective state and permit acknowledgement inside callbacks. Received/seen update the latest assistant snapshot transactionally; later snapshots/final records inherit it in the same insertion transaction. Generic appends cannot fabricate advanced acknowledgements, and retry equality ignores mutable status. No delivery-state table or per-token work was added. Capture-excluded live output returns not-tracked without creating placeholder records. Updated consumer documentation and the spec implementation notes.
+
+Self-review and regressions fixed in this commit:
+
+- The step-1 admission await changed immediate-stop behavior for detached conversations. Removed admission scheduling points when no Agent-owned admission exists; original detached stop expectations pass.
+- Admission-time queued records could enter recovery context before dispatch. ACP receipt-through-seen promotion now happens at the actual supervised provider prompt barrier after recovery/hooks, rather than merely turn scheduling. Recovery/checkpoint sources exclude undelivered new inputs; checkpoint coverage waits for live pending inputs without being blocked forever by abandoned pre-restart queue records. Legacy records remain supported.
+- Wrapping provider dispatch initially dropped PreparedTurn's dynamic live/replay signal and caused a supervision timeout. Preserved the getter; all 10 fake-controller supervision tests pass after the fix.
+- Queued assistant publication failures could become unhandled before finalization drained them. Observe write rejection immediately while retaining it for the operation drain; MessagePersistenceError preserves provider success when sent persistence fails.
+- Updated worker-recovery and transcript/turn-path test consumers to use input identity rather than assuming every user record has a turn operation ID. Updated characterization snapshots for intentional admission timing, individual combined-input IDs, and delivery fields; no status-only message revisions were added.
+- Added actual schema-22 missing-column migration coverage, conversation-scoped input/assistant isolation, and correction of the intermediate schema-23 globally unique input index on upgrade.
+- Retained out-of-band delivery fallback for custom backends lacking a cursor repository, using completion metadata and legacy fallback instead of assuming new user operation IDs.
+- Retained input status tracking after handle settlement for late observations; resolved-media admission caches are released. Captured/uncaptured identity bookkeeping lives for the conversation runtime, like the existing status tracker.
+
+Validation:
+
+- Final TypeScript checks and git diff --check pass.
+- Combined acceptance/regression gate: 193 tests across 13 suites passed (owner, steering, native checkpoint/withdrawal, user status, admission, assistant delivery, out-of-band, checkpoint coordinator/recovery, turn path, worker process recovery, SQLite persistence).
+- Latest post-review gate: 38 tests across 6 suites passed, including the repaired supervision path, out-of-band fallback, stop/identity failure, checkpoint/recovery, and acknowledgements.
+- Latest assistant suite: 5 tests passed, including durable callback acknowledgements, streaming/final carry-forward, standalone append, capture exclusion, failed sent persistence, and an injected interruption between saving sent and emitting its event followed by reopen.
+- SQLite migration/isolation suite: 37 tests passed, including a real schema-22 table without the added columns and equal logical/input IDs in different conversations.
+- Characterization snapshots were updated, reviewed for expected changes, then rerun without update: 37 tests and 35 snapshots passed.
+- Broad regression run: 2437 passed, 3 skipped, 2 failed across 273 files. One failure was the live/replay wrapper regression described above, subsequently fixed and verified with the complete 10-test supervision suite. The other is the unchanged native-harness HTTPS egress test described below. Final small self-review changes were covered by targeted reruns, not another complete 5-minute harness run.
+
+Unresolved test failure (not introduced by this work): src/native-harness/test/service-egress.test.ts, “Exa operations use the verified HTTPS CONNECT tunnel”, fails in undici/Bun with setTypeOfService EBADF. It also fails in isolation (3 pass, 1 fail); the harness is independently extractable and this test does not use the changed acp-client paths. No harness or dependency workaround was made in this feature. The full suite is therefore not green in this environment. No known feature regression is left unresolved after the targeted fixes/reruns.
+
+Testing gaps and accepted limitations:
+
+- No SQLite throughput/latency benchmark or sustained multi-process acknowledgement stress test. Assistant snapshot insertion and publication each perform indexed latest-state reads; there is no per-token status work.
+- The sent/emission failure window was tested with a deterministic injected exception and reopen, not an OS SIGKILL at that exact instruction. Sent can persist without observed publication; received remains the consumer's receipt evidence.
+- Delivery state is per logical message, not recipient/device/revision. Seen during streaming does not prove the final content was seen.
+- Capture-excluded assistant messages cannot have durable acknowledgements; missing versus not-tracked can become indistinguishable after restart.
+- No automatic local queue replay, unfinished-input reconciliation, historical message backfill, or historical status inference. Detached legacy/v2 transcript behavior remains outside Agent-owned status persistence.
+- Custom persistence implementations must implement the new required methods. The provided SQLite backend is tested; external implementations are not exercised here.

@@ -107,7 +107,7 @@ export interface MessageRecord extends ConversationRecordEnvelope<"message"> {
   readonly role: "assistant" | "user";
   /** Original prompt identity, independent of scheduling/turn identity. */
   readonly inputMessageId?: string;
-  readonly deliveryStatus?: import("../message-status.ts").MessageStatus;
+  readonly deliveryStatus?: import("../message-status.ts").MessageStatus | AssistantDeliveryStatus;
   /** Stable identity shared by the snapshots and final revision of one assistant message. */
   readonly logicalMessageId?: string;
   /** The local agent is implied when omitted on an assistant message. */
@@ -632,9 +632,17 @@ export interface ConversationRecordPersistence {
   ): Promise<RecentRecordPage>;
 }
 
+export type AssistantDeliveryStatus = "sent" | "received" | "seen";
+export type AssistantDeliveryState = { kind: "message"; status?: AssistantDeliveryStatus } | { kind: "missing" } | { kind: "not-tracked" };
+export type AssistantAcknowledgementResult = DeliveryUpdateResult | "not-yet-published" | "not-tracked";
+
 export type DeliveryUpdateResult = "updated" | "unchanged" | "missing";
 
 export interface ConversationMessagePersistence {
+  markAssistantMessageSent(conversationId: AgentConversationId, logicalMessageId: string): Promise<AssistantDeliveryStatus>;
+  acknowledgeAssistantMessage(conversationId: AgentConversationId, logicalMessageId: string,
+    status: "received" | "seen"): Promise<AssistantAcknowledgementResult>;
+  getAssistantMessageDeliveryStatus(conversationId: AgentConversationId, logicalMessageId: string): Promise<AssistantDeliveryState>;
   updateDeliveryStatus(conversationId: AgentConversationId, inputMessageId: string,
     status: import("../message-status.ts").MessageStatus): Promise<DeliveryUpdateResult>;
   list(

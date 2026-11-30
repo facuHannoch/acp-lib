@@ -84,7 +84,7 @@ export async function appendAssistantMessage(
     && blocks.filter((block) => block.type === "media" && block.ref).length
       === media.filter((part) => part.mode === "copy").length;
   if (!restorable) pendingOutOfBandParts(agent).set(recordId, { owner: id, parts: resolved });
-  agent.publishCommittedRecords(persisted);
+  await agent.publishCommittedRecords(persisted);
   if (settings.auditLog) agent.audit?.notifyPending();
   await updateConversationIdentity(agent, settings, id, [record]);
   return record;

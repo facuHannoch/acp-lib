@@ -37,6 +37,7 @@ import {
   type ConversationPreviewPage,
   type ConversationPersistence,
   type ConversationRecord,
+  type AssistantDeliveryStatus,
   type ConversationRecordPage,
   type ConversationRecordPersistence,
   type ConversationRuntimeCheckpoint,
@@ -966,9 +967,24 @@ class SqliteConversationRecordPersistence implements ConversationRecordPersisten
     assertInstant(input.timestamp, "record timestamp");
     requireConversation(this.database, input.agentConversationId);
 
-    const normalized = input.kind === "message" && input.role === "user" && !input.participantId
+    let normalized = input.kind === "message" && input.role === "user" && !input.participantId
       ? { ...input, participantId: IMPLICIT_USER_PARTICIPANT_ID }
       : input;
+    if (normalized.kind === "message" && normalized.role === "user" && normalized.deliveryStatus
+      && !["queued", "received", "taken", "delivered", "seen", "withdrawn", "failed"].includes(normalized.deliveryStatus)) {
+      throw new Error("Invalid user delivery status");
+    }
+    if (normalized.kind === "message" && normalized.role === "assistant") {
+      if (normalized.inputMessageId) throw new Error("Assistant messages cannot carry a user input identity");
+      const previous = normalized.logicalMessageId ? latestAssistant(this.database, normalized.agentConversationId, normalized.logicalMessageId) : null;
+      const inherited = previous?.delivery_status ?? undefined;
+      const requested = normalized.deliveryStatus;
+      if (requested && requested !== inherited && (!inherited || assistantRank(requested) > assistantRank(inherited))) {
+        throw new Error("Assistant status must advance through publication or acknowledgement");
+      }
+      const { deliveryStatus: _requested, ...immutable } = normalized;
+      normalized = { ...immutable, ...(inherited ? { deliveryStatus: inherited } : {}) };
+    }
     let humanMessageAt: string | null = null;
     if (normalized.kind === "message" && normalized.participantId) {
       const known = this.database.query<{ kind: ParticipantRef["kind"]; name: string | null }, [string]>(
@@ -1035,6 +1051,33 @@ class SqliteConversationRecordPersistence implements ConversationRecordPersisten
 
 class SqliteConversationMessagePersistence implements ConversationMessagePersistence {
   constructor(private readonly database: Database) {}
+
+  async markAssistantMessageSent(conversationId: AgentConversationId, logicalMessageId: string): Promise<AssistantDeliveryStatus> {
+    return this.database.transaction(() => {
+      const row = latestAssistant(this.database, conversationId, logicalMessageId);
+      if (!row) throw new Error("Unknown assistant message");
+      if (row.delivery_status) return row.delivery_status;
+      this.database.query("UPDATE conversation_messages SET delivery_status = 'sent' WHERE record_row_id = ?").run(row.record_row_id);
+      return "sent" as const;
+    }).immediate();
+  }
+
+  async acknowledgeAssistantMessage(conversationId: AgentConversationId, logicalMessageId: string, status: "received" | "seen") {
+    if (status !== "received" && status !== "seen") throw new Error("Invalid assistant acknowledgement");
+    return this.database.transaction(() => {
+      const row = latestAssistant(this.database, conversationId, logicalMessageId);
+      if (!row) return "missing" as const;
+      if (!row.delivery_status) return "not-yet-published" as const;
+      if (assistantRank(status) <= assistantRank(row.delivery_status)) return "unchanged" as const;
+      this.database.query("UPDATE conversation_messages SET delivery_status = ? WHERE record_row_id = ?").run(status, row.record_row_id);
+      return "updated" as const;
+    }).immediate();
+  }
+
+  async getAssistantMessageDeliveryStatus(conversationId: AgentConversationId, logicalMessageId: string) {
+    const row = latestAssistant(this.database, conversationId, logicalMessageId);
+    return row ? { kind: "message" as const, ...(row.delivery_status ? { status: row.delivery_status } : {}) } : { kind: "missing" as const };
+  }
 
   async updateDeliveryStatus(conversationId: AgentConversationId, inputMessageId: string, status: MessageStatus) {
     if (!["queued", "received", "taken", "delivered", "seen", "withdrawn", "failed"].includes(status)) throw new Error("invalid user delivery status");
@@ -2518,4 +2561,14 @@ export function hasSafeConcurrentWal(version: string): boolean {
 export function requireSqliteSearch(backend: PersistenceBackend): SearchPersistence {
   if (!backend.search) throw new PersistenceCapabilityError("fullTextSearch");
   return backend.search;
+}
+
+
+function assistantRank(status: string): number { return ["sent", "received", "seen"].indexOf(status); }
+function latestAssistant(database: Database, conversationId: AgentConversationId, logicalMessageId: string) {
+  return database.query<{ record_row_id: number; delivery_status: AssistantDeliveryStatus | null }, [string, string]>(`
+    SELECT m.record_row_id, m.delivery_status FROM conversation_messages m
+    JOIN conversation_records r ON r.row_id = m.record_row_id
+    WHERE r.agent_conversation_id = ? AND m.logical_message_id = ? AND m.role = 'assistant'
+    ORDER BY r.sequence DESC LIMIT 1`).get(conversationId, logicalMessageId);
 }

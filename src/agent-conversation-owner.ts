@@ -20,6 +20,8 @@ import type { MessagePart, ResolvedPart } from "./media/parts.ts";
 import type { Attachment } from "./types.ts";
 
 export interface OwnedPromptInput {
+  /** Stable admission time, captured before asynchronous input resolution. */
+  readonly timestamp?: string;
   readonly operationId: string;
   readonly agentSessionId: AgentSessionId;
   readonly agentConversationId: AgentConversationId;
@@ -93,6 +95,8 @@ export interface AgentConversationOwnerLifecycle {
   recoverInPlace?(error: unknown): Promise<void>;
   admitPrompt?(input: OwnedPromptInput): Promise<void>;
   releaseInput?(id: string): void;
+  acknowledgeAssistantMessage?(id: string, status: "received" | "seen"): Promise<import("./persistence/backend.ts").AssistantAcknowledgementResult>;
+  getAssistantMessageDeliveryStatus?(id: string): Promise<import("./persistence/backend.ts").AssistantDeliveryState>;
   recordMessageStatus?(id: string, status: import("./message-status.ts").MessageStatus): Promise<void>;
   beforePrompt(input: OwnedPromptInput): Promise<OwnedPromptPreparation>;
   /** The participant that history imported from an adopted provider session is attributed to. */

@@ -1,3 +1,4 @@
+import { MessagePersistenceError } from "./message-status.ts";
 import { channelSettingsLive, type NativeChannelSettings, type NativeChannelSettingsResult, type NativeRestartOptions, type NativeRestartPreview, type NativeRestartResult, type NativeToolSetting } from "./agent/native-operations.ts";
 import { createAgentReminderService, type ReminderService } from "./native/reminders/service.ts";
 import { resolveProviderStart } from "./conversation-startup.ts";
@@ -332,8 +333,8 @@ export class Agent {
         beginMetering: async (attempt, session) => {
           return await this.manager.beginInternalInferenceMetering(attempt, session);
         },
-        onCommittedRecords: (records) => {
-          this.publishCommittedRecords(records);
+        onCommittedRecords: async (records) => {
+          await this.publishCommittedRecords(records);
           // A record appended under a conversation's audit policy queued an audit entry in the same transaction.
           this.audit?.notifyPending();
         },
@@ -377,6 +378,7 @@ export class Agent {
           persistence,
           this.internalInferences,
           checkpointing,
+          (conversationId, inputId) => this.manager.liveConversation(conversationId)?.hasLiveInput(inputId) ?? false,
         );
       }
     }
@@ -480,8 +482,17 @@ export class Agent {
    *
    * @internal
    */
-  publishCommittedRecords(records: readonly ConversationRecord[]): void {
-    this.eventBus.publish(records);
+  async publishCommittedRecords(records: readonly ConversationRecord[]): Promise<void> {
+    const published: ConversationRecord[] = [];
+    for (const record of records) {
+      if (record.kind === "message" && record.role === "assistant" && record.logicalMessageId) {
+        try {
+          const deliveryStatus = await this.persistence.messages.markAssistantMessageSent(record.agentConversationId, record.logicalMessageId);
+          published.push(Object.freeze({ ...record, deliveryStatus }));
+        } catch (error) { throw new MessagePersistenceError(error); }
+      } else published.push(record);
+    }
+    this.eventBus.publish(published);
   }
 
   private nativeOperationHost(): NativeHarnessHost {

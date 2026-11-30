@@ -71,7 +71,7 @@ export async function writeConversationError(
   } catch (error) {
     return { recordingError: error instanceof Error ? error : new Error(String(error)) };
   }
-  if (persisted) agent.publishCommittedRecords([persisted]);
+  if (persisted) await agent.publishCommittedRecords([persisted]);
   if (audit) agent.audit?.notifyPending();
   return persisted ? { record: persisted } : {};
 }

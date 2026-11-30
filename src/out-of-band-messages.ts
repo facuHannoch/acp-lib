@@ -41,7 +41,9 @@ export async function pendingOutOfBandMessages(
 ): Promise<readonly MessageRecord[]> {
   const watermark = Math.max(
     await recoveredThroughSequence(persistence, conversationId, targetProviderContextId),
-    await persistence.outOfBandDelivery?.get(conversationId, targetProviderContextId ?? "") ?? 0,
+    persistence.outOfBandDelivery
+      ? await persistence.outOfBandDelivery.get(conversationId, targetProviderContextId ?? "")
+      : await recordedOutOfBandWatermark(persistence, conversationId),
 
   );
   if (watermark >= currentUserSequence - 1) return [];
@@ -127,6 +129,26 @@ async function recoveredThroughSequence(
   if (active?.internalSessionId !== targetProviderContextId) return 0;
   const value = parseMetadata(active.metadata).recoveredThroughSequence;
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/** Fallback for custom backends without a dedicated out-of-band cursor repository. */
+async function recordedOutOfBandWatermark(persistence: PersistenceBackend, conversationId: AgentConversationId): Promise<number> {
+  let cursor: string | undefined;
+  let watermark = 0;
+  do {
+    const page = await persistence.records.list(conversationId, { kinds: ["message"], limit: 1000, ...(cursor ? { cursor } : {}) });
+    for (const record of page.records) {
+      if (record.kind !== "message" || record.role !== "assistant" || record.status !== "completed") continue;
+      const metadata = parseMetadata(record.metadata);
+      if (typeof metadata.outOfBandThroughSequence === "number") watermark = Math.max(watermark, metadata.outOfBandThroughSequence);
+      else if (typeof metadata.operationId === "string") {
+        const legacyUser = await persistence.records.get(`${metadata.operationId}:user`);
+        if (legacyUser) watermark = Math.max(watermark, legacyUser.sequence - 1);
+      }
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+  return watermark;
 }
 
 function textOf(message: MessageRecord): string {

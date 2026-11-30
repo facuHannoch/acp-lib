@@ -97,7 +97,7 @@ describe("the turn path through send", () => {
       expect(persisted).toHaveBeenCalledTimes(1);
       expect(prepare).not.toHaveBeenCalled();
       const { records } = await agent.persistence.records.list(conversation.id);
-      expect(records).toContainEqual(expect.objectContaining({ operationId, kind: "message", role: "user" }));
+      expect(records).toContainEqual(expect.objectContaining({ inputMessageId: operationId, kind: "message", role: "user" }));
     };
     const handle = conversation.prompt({ text: "persist then dispatch", beforeDispatch: hook });
     expect(await handle).toMatchObject({ operationId: handle.id, status: "completed" });
@@ -162,7 +162,7 @@ describe("the turn path through send", () => {
     expect(ofKind(events, "turn_failed").map((event) => event.turnId)).toEqual([messages[0]!.id]);
   }, 20_000);
 
-  test("a combined steer run's cause lists both message ids; record ids stay keyed by the turn", async () => {
+  test("a combined steer run's cause lists both message ids; record ids stay keyed by each input", async () => {
     const { agent, conversation, events } = await agentConversation(STEER);
     const completed = spyOn(lifecycleOf(conversation), "afterPrompt");
     const hookIds: string[] = [];
@@ -192,7 +192,7 @@ describe("the turn path through send", () => {
     const users = (await agent.persistence.records.list(conversation.id, { limit: 1000 })).records
       .filter((record) => record.kind === "message" && record.role === "user")
       .map((record) => record.recordId);
-    expect(users).toEqual([`${first.id}:user`, `${a.id}:user`, `${a.id}:user:2`]);
+    expect(users).toEqual([`${first.id}:user`, `${a.id}:user`, `${b.id}:user`]);
   }, 20_000);
 
   test("a provider-connection failure calls abandonTurn, emits turn_failed and rejects the prompt", async () => {

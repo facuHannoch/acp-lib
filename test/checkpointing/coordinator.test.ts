@@ -73,3 +73,28 @@ class CapturingManager implements InternalInferenceManager {
   async list() { return { attempts: [] }; }
   async cancel() {}
 }
+
+test("checkpoint coverage waits for live queued admissions but not abandoned historical inputs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "acp-admission-checkpoint-"));
+  roots.push(root);
+  const persistence = await SqliteAgentPersistence.open({ path: join(root, "agent.sqlite") });
+  const conversationId = createAgentConversationId(), agentSessionId = persistence.identityRecord.agentSessionId;
+  try {
+    await persistence.conversations.create({ agentSessionId, agentConversationId: conversationId });
+    const base = { agentSessionId, agentConversationId: conversationId, kind: "message" as const, timestamp: new Date().toISOString() };
+    await persistence.records.appendMany([
+      { ...base, recordId: "old", role: "assistant", content: "prior" },
+      { ...base, recordId: "pending:user", role: "user", inputMessageId: "pending", content: "queued", deliveryStatus: "queued" },
+      { ...base, recordId: "later", role: "assistant", content: "later output" },
+    ]);
+    let live = true;
+    const manager = new CapturingManager();
+    const coordinator = new ConversationCheckpointCoordinator(persistence, manager, resolveConversationCheckpointingConfig(), () => live);
+    await coordinator.request(conversationId);
+    expect(manager.requests.at(-1)?.sourceThroughSequence).toBe(1);
+    live = false; // A reopened runtime does not automatically own/replay the old queued input.
+    await coordinator.request(conversationId);
+    expect(manager.requests.at(-1)?.sourceThroughSequence).toBe(3);
+    coordinator.close();
+  } finally { await persistence.close(); }
+});

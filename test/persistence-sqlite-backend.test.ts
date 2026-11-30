@@ -1408,3 +1408,67 @@ test("latest user delivery updates preserve identity, sequence, and insertion id
   expect(page.messages).toEqual([{ ...original, deliveryStatus: "seen" }]);
   expect((await backend.conversations.get(conversationId))?.latestSequence).toBe(original.sequence);
 });
+
+test("assistant latest-snapshot acknowledgements carry forward atomically without new status records", async () => {
+  const { backend, agentSessionId } = await openBackend();
+  const conversationId = createAgentConversationId();
+  await backend.conversations.create({ agentSessionId, agentConversationId: conversationId });
+  const input = { ...message(agentSessionId, conversationId, "snapshot-1", "assistant", "partial"), logicalMessageId: "logical-1" };
+  await backend.records.append(input);
+  expect(await backend.messages.getAssistantMessageDeliveryStatus(conversationId, "logical-1")).toEqual({ kind: "message" });
+  expect(await backend.messages.acknowledgeAssistantMessage(conversationId, "logical-1", "seen")).toBe("not-yet-published");
+  await backend.messages.markAssistantMessageSent(conversationId, "logical-1");
+  // Acknowledgement first: the next snapshot inherits the advanced value.
+  await backend.messages.acknowledgeAssistantMessage(conversationId, "logical-1", "received");
+  await backend.records.append({ ...input, recordId: "snapshot-2", content: "more" });
+  expect(await backend.messages.getAssistantMessageDeliveryStatus(conversationId, "logical-1")).toEqual({ kind: "message", status: "received" });
+  // Insertion first: acknowledgement updates the new latest row.
+  await backend.messages.acknowledgeAssistantMessage(conversationId, "logical-1", "seen");
+  await backend.records.append({ ...input, recordId: "final", content: "complete", status: "completed", deliveryStatus: "sent" });
+  expect(await backend.messages.markAssistantMessageSent(conversationId, "logical-1")).toBe("seen");
+  expect(await backend.messages.acknowledgeAssistantMessage(conversationId, "logical-1", "received")).toBe("unchanged");
+  expect((await backend.messages.list(conversationId)).messages).toHaveLength(1);
+  expect((await backend.records.list(conversationId)).records).toHaveLength(3);
+  await backend.records.append(input); // old snapshot retry is immutable-content idempotent.
+  expect(await backend.messages.getAssistantMessageDeliveryStatus(conversationId, "logical-1")).toEqual({ kind: "message", status: "seen" });
+  await expect(backend.records.append({ ...input, recordId: "injected", logicalMessageId: "new", deliveryStatus: "seen" }))
+    .rejects.toThrow("acknowledgement");
+});
+
+test("schema 22 gains input and delivery columns without inventing historical status", async () => {
+  const { backend, path, agentSessionId } = await openBackend();
+  const conversationId = createAgentConversationId();
+  await backend.conversations.create({ agentSessionId, agentConversationId: conversationId });
+  await backend.records.append(message(agentSessionId, conversationId, "historical", "user", "old", IMPLICIT_USER_PARTICIPANT_ID));
+  await backend.close();
+  {
+    using db = new Database(path);
+    db.exec("DROP INDEX conversation_messages_input_idx");
+    db.exec("ALTER TABLE conversation_messages DROP COLUMN input_message_id");
+    db.exec("ALTER TABLE conversation_messages DROP COLUMN delivery_status");
+    db.exec("DELETE FROM schema_migrations");
+    db.query("INSERT INTO schema_migrations VALUES (?, ?)").run(22, now());
+  }
+  const reopened = await track(SqliteAgentPersistence.open({ path, agentSessionId }));
+  const [old] = (await reopened.messages.list(conversationId)).messages;
+  expect(old).toMatchObject({ content: "old", recordId: "historical" });
+  expect(old?.inputMessageId).toBeUndefined();
+  expect(old?.deliveryStatus).toBeUndefined();
+  await reopened.records.append({ ...message(agentSessionId, conversationId, "new:user", "user", "new", IMPLICIT_USER_PARTICIPANT_ID), inputMessageId: "new", deliveryStatus: "queued" });
+  expect(await reopened.messages.updateDeliveryStatus(conversationId, "new", "seen")).toBe("updated");
+});
+
+test("input identities and assistant acknowledgements are conversation-scoped", async () => {
+  const { backend, agentSessionId } = await openBackend();
+  const first = createAgentConversationId(), second = createAgentConversationId();
+  for (const id of [first, second]) {
+    await backend.conversations.create({ agentSessionId, agentConversationId: id });
+    await backend.records.append({ ...message(agentSessionId, id, `${id}:user`, "user", "input", IMPLICIT_USER_PARTICIPANT_ID), inputMessageId: "same-input", deliveryStatus: "queued" });
+    await backend.records.append({ ...message(agentSessionId, id, `${id}:assistant`, "assistant", "output"), logicalMessageId: "same-assistant" });
+    await backend.messages.markAssistantMessageSent(id, "same-assistant");
+  }
+  await backend.messages.updateDeliveryStatus(first, "same-input", "seen");
+  await backend.messages.acknowledgeAssistantMessage(first, "same-assistant", "seen");
+  expect((await backend.messages.list(second)).messages.find(m => m.role === "user")?.deliveryStatus).toBe("queued");
+  expect(await backend.messages.getAssistantMessageDeliveryStatus(second, "same-assistant")).toEqual({ kind: "message", status: "sent" });
+});

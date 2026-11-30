@@ -86,7 +86,7 @@ export async function persistConversationObservations(
   await agent.persistence.transaction(async (persistence) => {
     await persistObservationsInTransaction(settings, persistence, records, audit, persisted);
   });
-  agent.publishCommittedRecords(persisted);
+  await agent.publishCommittedRecords(persisted);
   if (audit && settings.auditLog) agent.audit?.notifyPending();
   return Object.freeze(persisted);
 }

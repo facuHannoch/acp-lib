@@ -15,6 +15,7 @@ export class ConversationCheckpointCoordinator {
     private readonly persistence: PersistenceBackend,
     private readonly inferences: InternalInferenceManager,
     private readonly config: ResolvedConversationCheckpointingConfig,
+    private readonly isLiveInput: (conversationId: AgentConversationId, inputId: string) => boolean = () => true,
   ) {
     this.unsubscribe = inferences.subscribe((event) => {
       if (
@@ -73,9 +74,21 @@ export class ConversationCheckpointCoordinator {
     const conversation = await this.persistence.conversations.get(conversationId);
     if (!conversation || conversation.deletedAt) return;
     const repository = this.requireRepository();
-    const throughSequence = await repository.latestMessageSequence(conversationId);
-    if (throughSequence < 1) return;
+    let throughSequence = await repository.latestMessageSequence(conversationId);
     const previous = await repository.latest(conversationId);
+    if (previous && previous.coveredSequence >= throughSequence) return;
+    // Admission records can precede work that is still queued. Never summarize past
+    // such an input: a later checkpoint must still be able to include it after delivery.
+    let cursor: string | undefined;
+    do {
+      const page = await this.persistence.messages.list(conversationId, { afterSequence: previous?.coveredSequence ?? 0, throughSequence, limit: 500, ...(cursor ? { cursor } : {}) });
+      const pending = page.messages.find(message => message.role === "user" && message.inputMessageId
+        && this.isLiveInput(conversationId, message.inputMessageId)
+        && ["queued", "received", "taken"].includes(message.deliveryStatus ?? "queued"));
+      if (pending) { throughSequence = pending.sequence - 1; break; }
+      cursor = page.nextCursor;
+    } while (cursor);
+    if (throughSequence < 1) return;
     if (previous && previous.coveredSequence >= throughSequence) return;
     await this.inferences.enqueue({
       purpose: "conversation_checkpoint",

@@ -27,13 +27,13 @@ if (producing) {
     for (const worker of workers) {
       const { records } = await agent.persistence.records.list(worker.agentConversationId, { limit: 100 });
       for (const record of records) {
-        if (record.kind !== "message" || record.role !== "user" || !record.operationId) continue;
+        if (record.kind !== "message" || record.role !== "user" || !record.inputMessageId) continue;
         const metadata = record.consumerMetadata as typeof provenance | undefined;
         if (metadata?.assignmentId !== key) continue;
-        const operation = await agent.persistence.metering.get(worker.agentConversationId, record.operationId);
+        const operation = await agent.persistence.metering.get(worker.agentConversationId, record.inputMessageId);
         const output = records.filter(value => value.kind === "message" && value.role === "assistant" &&
-          value.status === "completed" && value.operationId === record.operationId);
-        matches.push({ provenance: metadata, operationId: record.operationId, outcome: operation?.outcome,
+          value.status === "completed" && value.operationId === record.inputMessageId);
+        matches.push({ provenance: metadata, operationId: record.inputMessageId, outcome: operation?.outcome,
           output: output.map(reply => ({ id: reply.recordId, content: "content" in reply ? reply.content : undefined })),
           recordKinds: records.map(value => value.kind) });
       }

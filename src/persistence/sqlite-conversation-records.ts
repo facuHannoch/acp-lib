@@ -311,7 +311,7 @@ function recordFromRows(
           ? { logicalMessageId: string(detail.logical_message_id) }
           : {}),
         ...(detail.input_message_id != null ? { inputMessageId: string(detail.input_message_id) } : {}),
-        ...(detail.delivery_status != null ? { deliveryStatus: string(detail.delivery_status) as import("../message-status.ts").MessageStatus } : {}),
+        ...(detail.delivery_status != null ? { deliveryStatus: string(detail.delivery_status) as import("./backend.ts").MessageRecord["deliveryStatus"] } : {}),
         content: decodeContent(detail.content_text, detail.content_json),
         ...(detail.status !== null ? { status: string(detail.status) as "in_progress" | "completed" | "cancelled" | "failed" } : {}),
       });

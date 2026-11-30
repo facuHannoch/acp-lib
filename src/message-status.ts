@@ -3,8 +3,7 @@
 // .res/somelogs.md/11-11+/11-24-SPEC-message-status.md); it adds no new evidence.
 //
 // Native conversations read the harness's milestones (push accepted, turn take, `items_receipt`).
-// ACP conversations approximate: `taken` and `delivered` when the prompt is sent, `seen` at the
-// sent point (delivered and seen are promoted together).
+// ACP conversations approximate receipt through seen together at provider dispatch.
 
 /** Forward steps, in order, then the two end states. */
 export type MessageStatus = "queued" | "received" | "taken" | "delivered" | "seen" | "withdrawn" | "failed";

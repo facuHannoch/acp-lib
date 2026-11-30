@@ -1,3 +1,4 @@
+import { MessagePersistenceError } from "../message-status.ts";
 /**
  * One prompt turn, moved intact from `AgentSession.runPrompt` (controller-interface spec, Brief A2
  * step 1). The phases run in today's order and stay in one async function: splitting the awaited
@@ -8,7 +9,7 @@
  * The session can replace members the turn reads (see `context.ts`), so they are read where the
  * original read them, not cached.
  *
- *   1. prepare: Agent-owned `beforePrompt` (participants, media, identity, user record), the turn's
+ *   1. prepare: Agent-owned `beforePrompt` (admitted input, identity, provider context), the turn's
  *      bookkeeping;
  *   2. user records and the metered operation, per persistence mode: managed opens the metered
  *      operation (preflight) before any durable record; detached appends the legacy user line
@@ -41,7 +42,7 @@ import { legacyTranscriptMessages, legacyTranscriptText, persistenceOperationKin
 
 export async function runTurn(ctx: TurnRunContext, turn: TurnContext): Promise<AgentSessionPromptResult> {
   const { turnId } = turn;
-  // Today's preparation needs the turn's messages. A turn the backend started has none: it is metered and
+  // Provider preparation needs the turn's admitted messages. A turn the backend started has none: it is metered and
   // recorded like any turn, but has no user message, no ACP content and only the session's own handlers.
   const sent = turn.messages !== undefined;
   const item = turn.messages ?? backendTurnItem(turnId, turn.handlers);
@@ -132,6 +133,7 @@ export async function runTurn(ctx: TurnRunContext, turn: TurnContext): Promise<A
   let providerSettled = false;
   let hookInProgress = false;
   let prepared: PreparedTurn | undefined;
+  let completedResult: AgentSessionPromptResult | undefined;
   try {
     // Phase 4: dispatch under the supervisor.
     if (sent) {
@@ -242,6 +244,8 @@ export async function runTurn(ctx: TurnRunContext, turn: TurnContext): Promise<A
       metering: record,
       ...ctx.steering.resultFields(turnId, res.stopReason),
     });
+
+    completedResult = result;
 
     // Phase 6: Agent-owned afterPrompt.
     await ctx.owner.recordWrite;
@@ -362,6 +366,7 @@ export async function runTurn(ctx: TurnRunContext, turn: TurnContext): Promise<A
       });
       throw err;
     }
+    if (err instanceof MessagePersistenceError) throw new MessagePersistenceError(err.persistenceError, completedResult, completedResult ? undefined : err.executionError);
     throw new AgentSessionOperationError(turnId, record, err);
   }
 }

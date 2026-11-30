@@ -465,18 +465,21 @@ export class AgentConversation implements AgentClient, Bridgeable {
   private _participants: ParticipantRef[];
   private readonly permissions = new ConversationPermissions(event => this.emit(event), () => this.log, this, () => this.controllerDefaults);
   private ownerRecordWrite: Promise<void> = Promise.resolve();
+  private readonly admittedInputIds = new Set<string>();
   private readonly statusWrites = new Map<string, Promise<void>>();
   private admissionWrite: Promise<void> = Promise.resolve();
   private readonly admissions = new Map<string, { promise: Promise<void>; cancelled: boolean; item: PromptQueueItem }>();
 
   private admitInput(item: PromptQueueItem): void {
     if (!this.ownerLifecycle?.admitPrompt || !this.ownerAgentSessionId) return;
+    this.admittedInputIds.add(item.turnId);
     const owner = this.ownerLifecycle;
     const controller = this.controller;
     const agentSessionId = this.ownerAgentSessionId;
+    const timestamp = new Date().toISOString();
     const promise = this.admissionWrite.then(async () => {
       if (controller instanceof NativeController) controller.validateInput(turnRunOf(item));
-      await owner.admitPrompt!({ operationId: item.turnId, agentSessionId,
+      await owner.admitPrompt!({ operationId: item.turnId, timestamp, agentSessionId,
         agentConversationId: this.agentConversationId, text: item.text,
         participantId: item.participantId, consumerMetadata: item.consumerMetadata,
         messageParts: item.messageParts, attachments: item.attachments,
@@ -740,6 +743,8 @@ export class AgentConversation implements AgentClient, Bridgeable {
         this.markManagedPersistenceUnhealthy();
         throw error;
       });
+    // Preserve failure for the operation drain while observing it immediately.
+    void this.ownerRecordWrite.catch(() => undefined);
   }
 
   private async recordOwned(record: NewConversationRecord): Promise<void> {
@@ -1924,6 +1929,20 @@ export class AgentConversation implements AgentClient, Bridgeable {
         );
   }
 
+  /** @internal Whether an admitted input still belongs to this live runtime. */
+  hasLiveInput(id: string): boolean { return this.acceptedMessages.has(id); }
+
+  /** Consumer-defined acknowledgement of an assistant logical message. Durable before resolving. */
+  async acknowledgeAssistantMessage(logicalMessageId: string, status: "received" | "seen") {
+    if (!this.ownerLifecycle?.acknowledgeAssistantMessage) throw new UnsupportedError("Assistant acknowledgements require an Agent-owned conversation");
+    return this.ownerLifecycle.acknowledgeAssistantMessage(logicalMessageId, status);
+  }
+
+  async getAssistantMessageDeliveryStatus(logicalMessageId: string) {
+    if (!this.ownerLifecycle?.getAssistantMessageDeliveryStatus) throw new UnsupportedError("Assistant delivery queries require an Agent-owned conversation");
+    return this.ownerLifecycle.getAssistantMessageDeliveryStatus(logicalMessageId);
+  }
+
   /** Messages waiting behind the running operation, in the order they will be sent. */
   get pendingMessages(): readonly PendingMessage[] {
     return this.steering.pending();
@@ -1999,6 +2018,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
         if (settling) return;
         settling = true;
         const admission = this.admissions.get(id);
+        if (!admission) { finish(); return; }
         void (admission?.promise ?? Promise.resolve()).catch(() => undefined).then(() => {
           return this.statusWrites.get(id);
         }).then(() => {
@@ -2328,7 +2348,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
           : item.kind === "set_config" ? item.operationId
           : item.kind === "set_mode" ? item.transitionId
           : null;
-        if (item.kind === "prompt" && !await this.awaitAdmission(item)) return;
+        if (item.kind === "prompt" && this.admissions.has(item.turnId) && !await this.awaitAdmission(item)) return;
         if (item.kind === "prompt" && this.controller.conversationCapabilities.nativeSteering) {
           // Backend-scheduled: the session never combines or cancels to steer; the message settles with the turn that takes it.
           const message = this.steering.prepareRun({ ...item, delivery: "queue" }) as PromptQueueItem;
@@ -2358,7 +2378,8 @@ export class AgentConversation implements AgentClient, Bridgeable {
               return message && { ...message, queued: queued.has(id) };
             });
             for (const id of run.messageIds) { const accepted = this.acceptedMessages.get(id); if (accepted) accepted.dispatched = true; }
-            if (!await this.awaitAdmission(prompt)) return;
+            if ((prompt.parts ?? [{ id: prompt.turnId }]).some(part => this.admissions.has(part.id))
+              && !await this.awaitAdmission(prompt)) return;
             // Registered before `send`: this controller reports `turn_started` inside the call, and
             // the session emits it then (with its cause), at the same moment as before.
             this.sentRuns.set(prompt.turnId, { run });
@@ -3469,8 +3490,23 @@ export class AgentConversation implements AgentClient, Bridgeable {
     return {
       log: this.log,
       get controller() { return session.controller; },
-      supervisedPrompt: (controller, operationId, kind, provider) =>
-        this.supervisedPrompt(controller, operationId, kind, provider),
+      supervisedPrompt: (controller, operationId, kind, provider) => {
+        const dispatched = {
+          // Preserve the dynamic replay/live signal used by per-turn stall supervision.
+          get live() { return (provider as { readonly live?: boolean }).live; },
+          prompt: () => {
+            // A scheduled turn is not provider delivery: recovery/hooks can still fail.
+            if (kind === "turn" && !controller.conversationCapabilities.nativeSteering) {
+              for (const id of this.messageStatus.idsOfTurn(operationId)) this.messageStatus.advance(id, "seen");
+            }
+            return provider.prompt();
+          },
+          subscribeOutput: (listener: Parameters<typeof provider.subscribeOutput>[0]) => provider.subscribeOutput(listener),
+          cancel: () => provider.cancel(),
+          forceStop: () => provider.forceStop(),
+        };
+        return this.supervisedPrompt(controller, operationId, kind, dispatched);
+      },
       get supervising() { return session.activeSupervisor !== null; },
       persistence: {
         get v2Transcript() { return session.v2Transcript; },
@@ -4452,14 +4488,13 @@ export class AgentConversation implements AgentClient, Bridgeable {
 
   /**
    * Advances message statuses from the events the session already emits. Native conversations
-   * (backend-supervised) report real milestones; ACP ones are approximated: sent means taken and
-   * delivered, the provider's first output means seen.
+   * (backend-supervised) report real milestones; ACP ones promote through seen together at provider dispatch.
    */
   private observeMessageStatus(event: AgentSessionEvent): void {
     if (event.kind === "message_status" && this.ownerLifecycle?.recordMessageStatus) {
       const admission = this.admissions.get(event.id);
-      if (admission) {
-        const write = (this.statusWrites.get(event.id) ?? admission.promise.catch(() => undefined))
+      if (admission || this.admittedInputIds.has(event.id)) {
+        const write = (this.statusWrites.get(event.id) ?? admission?.promise.catch(() => undefined) ?? Promise.resolve())
           .then(() => this.ownerLifecycle!.recordMessageStatus!(event.id, event.status));
         this.statusWrites.set(event.id, write);
         void write.catch(() => this.markManagedPersistenceUnhealthy());
@@ -4469,7 +4504,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
     if (event.kind === "turn_started") {
       const ids = event.cause.messageIds ?? [];
       this.messageStatus.link(event.turnId, ids);
-      for (const id of ids) this.messageStatus.advance(id, native ? "taken" : "seen");
+      if (native) for (const id of ids) this.messageStatus.advance(id, "taken");
     } else if (event.kind === "items_receipt") {
       this.messageStatus.link(event.turnId, event.itemIds);
       for (const id of event.itemIds) this.messageStatus.advance(id, event.milestone);

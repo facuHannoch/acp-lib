@@ -42,7 +42,8 @@ describe("Agent consumer transcript workflow", () => {
     agents.push(reopened);
     const records = (await reopened.persistence.records.list(conversation.id, { limit: 100 })).records;
     // Every record of the turn, its tool call included, says which operation it belongs to.
-    const turnRecords = records.filter((record) => ["message", "tool_call", "thinking"].includes(record.kind));
+    const turnRecords = records.filter((record) => ["message", "tool_call", "thinking"].includes(record.kind)
+      && !(record.kind === "message" && record.role === "user"));
     expect(turnRecords.length).toBeGreaterThan(3);
     expect(new Set(turnRecords.map((record) => record.operationId))).toEqual(new Set([result.operationId]));
     const byOperation = (await reopened.persistence.records.list(conversation.id, { operationId: result.operationId })).records;

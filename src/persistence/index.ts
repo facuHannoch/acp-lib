@@ -123,3 +123,5 @@ export type { ChannelPersistence } from "./channels.ts";
 export type { SharedFile, SharedFilePage, SharedFileQuery, SharedFilesPersistence } from "../media/files.ts";
 
 export type * from "./worker-delivery-contract.ts";
+
+export type { AssistantDeliveryStatus, AssistantDeliveryState, AssistantAcknowledgementResult, DeliveryUpdateResult } from "./backend.ts";
