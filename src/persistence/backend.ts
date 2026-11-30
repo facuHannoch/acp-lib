@@ -105,6 +105,8 @@ export type PersistedContent = string | readonly PersistedContentBlock[];
 
 export interface MessageRecord extends ConversationRecordEnvelope<"message"> {
   readonly role: "assistant" | "user";
+  /** Original prompt identity, independent of scheduling/turn identity. */
+  readonly inputMessageId?: string;
   /** Stable identity shared by the snapshots and final revision of one assistant message. */
   readonly logicalMessageId?: string;
   /** The local agent is implied when omitted on an assistant message. */

@@ -91,6 +91,8 @@ export interface AgentConversationOwnerLifecycle {
   readonly nativeMetering?: NativeMeteringRecovery;
   operationFailed?(input: { readonly operationId: string; readonly error: OperationStalledError }): Promise<void>;
   recoverInPlace?(error: unknown): Promise<void>;
+  admitPrompt?(input: OwnedPromptInput): Promise<void>;
+  releaseInput?(id: string): void;
   beforePrompt(input: OwnedPromptInput): Promise<OwnedPromptPreparation>;
   /** The participant that history imported from an adopted provider session is attributed to. */
   importParticipant?(): Promise<ParticipantRef>;

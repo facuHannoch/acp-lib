@@ -52,8 +52,8 @@ export function insertConversationRecordDetail(
       run(database,
         `INSERT INTO conversation_messages(
           record_row_id, role, participant_id, content_text, content_json, status, search_text,
-          consumer_metadata_json, logical_message_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          consumer_metadata_json, logical_message_id, input_message_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         rowId,
         record.role,
         record.participantId ?? null,
@@ -63,6 +63,7 @@ export function insertConversationRecordDetail(
         searchableContent(record.content),
         encodeJson(record.consumerMetadata),
         record.logicalMessageId ?? null,
+        record.inputMessageId ?? null,
       );
       return;
     }
@@ -307,6 +308,7 @@ function recordFromRows(
         ...(detail.logical_message_id != null
           ? { logicalMessageId: string(detail.logical_message_id) }
           : {}),
+        ...(detail.input_message_id != null ? { inputMessageId: string(detail.input_message_id) } : {}),
         content: decodeContent(detail.content_text, detail.content_json),
         ...(detail.status !== null ? { status: string(detail.status) as "in_progress" | "completed" | "cancelled" | "failed" } : {}),
       });

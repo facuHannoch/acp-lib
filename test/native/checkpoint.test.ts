@@ -494,7 +494,7 @@ describe("the native conversation at the Agent", () => {
       await until(() => steeredOutcome.settled || push.mock.calls.length > 1, "steer refusal before a host push");
       expect(steeredOutcome.error).toBeInstanceOf(UnsupportedError);
       expect(firstOutcome.settled).toBe(false);
-      expect(queuedOutcome.settled).toBe(false);
+      expect(queuedOutcome.error).toBeInstanceOf(UnsupportedError);
       expect(push.mock.calls.map(([input]) => input.id)).toEqual([first.id]);
 
       const next = session.prompt({ text: "text after the refused queue entry", delivery: "queue" });

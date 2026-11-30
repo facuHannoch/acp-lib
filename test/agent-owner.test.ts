@@ -163,7 +163,7 @@ describe("Agent owner", () => {
     expect(messages[1]?.consumerMetadata).toBeUndefined();
     expect(messages[2]).toMatchObject({ role: "user", participantId: "agent-bob", consumerMetadata: { task: 7 } });
     expect(messages[3]?.consumerMetadata).toBeUndefined();
-    expect(messages[0]?.metadata).toContain("operationId");
+    expect(messages[0]?.inputMessageId).toBeDefined();
     await expect(conversation.prompt({ text: "invalid metadata", consumerMetadata: (() => 1) as never }))
       .rejects.toThrow("consumerMetadata must be a JSON value");
     expect((await agent.persistence.messages.list(conversation.id)).messages).toHaveLength(4);

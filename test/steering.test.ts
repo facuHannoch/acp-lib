@@ -264,9 +264,9 @@ describe("steering: what a combined prompt records", () => {
     expect(users[1].consumerMetadata).toEqual({ sender: "b" });
     expect(users[2].participantId).toBe("agent-c");
     expect(users[2].consumerMetadata).toEqual({ sender: "c" });
-    // The two messages were one operation: the same operation id on both records.
-    expect(users[1].recordId).toBe(`${result.operationId}:user`);
-    expect(users[2].recordId).toBe(`${result.operationId}:user:2`);
+    // Admission gives each original input its own stable record identity.
+    expect(users[1].recordId).toBe(`${b.id}:user`);
+    expect(users[2].recordId).toBe(`${c.id}:user`);
   });
 });
 

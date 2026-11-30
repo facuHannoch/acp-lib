@@ -211,6 +211,7 @@ function mergeCause(cause: TurnCause, took: TurnCause): TurnCause {
 /** What the backend-turn path needs from the session. */
 export interface BackendTurnHost {
   readonly turns: BackendTurns;
+  beforeSend?(message: PromptQueueItem): Promise<boolean>;
   readonly log: Logger;
   /** The message left the queue and was handed to the backend. */
   markSent(messageId: string): void;
@@ -277,6 +278,8 @@ export async function sendToBackend(host: BackendTurnHost, controller: Conversat
   const release = controller.withdrawInput ? Promise.withResolvers<void>() : undefined;
   host.turns.wait(message, release?.resolve);
   try {
+    if (host.beforeSend && !await host.beforeSend(message)) { host.turns.unwait(message.turnId); return; }
+    if (release && !host.turns.withdrawable(message.turnId)) return;
     // No turn id: the backend assigns turn ids. The message goes as the queue holds it.
     const { turnId: _sessionTurnId, ...run } = turnRunOf(message);
     const send = controller.send(release ? { ...run, beginInput: id => !host.stopped && host.turns.beginInput(id) } : run);

@@ -1,3 +1,4 @@
+import { mediaCapabilitiesOf } from "./conversation-controller/capabilities.ts";
 import { NativeController } from "./native/controller.ts";
 import type { NativeInputPolicy } from "./native/mcp.ts";
 import { protocolMethod } from "./persistence/protocol-method.ts";
@@ -464,6 +465,40 @@ export class AgentConversation implements AgentClient, Bridgeable {
   private _participants: ParticipantRef[];
   private readonly permissions = new ConversationPermissions(event => this.emit(event), () => this.log, this, () => this.controllerDefaults);
   private ownerRecordWrite: Promise<void> = Promise.resolve();
+  private admissionWrite: Promise<void> = Promise.resolve();
+  private readonly admissions = new Map<string, { promise: Promise<void>; cancelled: boolean; item: PromptQueueItem }>();
+
+  private admitInput(item: PromptQueueItem): void {
+    if (!this.ownerLifecycle?.admitPrompt || !this.ownerAgentSessionId) return;
+    const owner = this.ownerLifecycle;
+    const controller = this.controller;
+    const agentSessionId = this.ownerAgentSessionId;
+    const promise = this.admissionWrite.then(async () => {
+      if (controller instanceof NativeController) controller.validateInput(turnRunOf(item));
+      await owner.admitPrompt!({ operationId: item.turnId, agentSessionId,
+        agentConversationId: this.agentConversationId, text: item.text,
+        participantId: item.participantId, consumerMetadata: item.consumerMetadata,
+        messageParts: item.messageParts, attachments: item.attachments,
+        mediaContext: { cwd: this.controllerDefaults.cwd ?? process.cwd(),
+          ...(isDegradedController(controller) ? { degraded: true } : {
+            capabilities: mediaCapabilitiesOf(controller.conversationCapabilities.backend) }) },
+      });
+    });
+    this.admissions.set(item.turnId, { promise, cancelled: false, item });
+    this.admissionWrite = promise.catch(() => undefined);
+    void promise.catch(error => item.reject(error));
+  }
+
+  private async awaitAdmission(item: PromptQueueItem): Promise<boolean> {
+    for (const part of item.parts ?? [{ id: item.turnId }]) {
+      const admission = this.admissions.get(part.id);
+      if (!admission) continue;
+      try { await admission.promise; } catch (error) { item.reject(error); return false; }
+      if (admission.cancelled || this.stopPromise) return false;
+    }
+    return true;
+  }
+
 
   private constructor(
     config: AgentSessionConfig,
@@ -664,6 +699,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
       turns: this.backendTurns,
       log: this.log,
       markSent: (id) => { const message = this.acceptedMessages.get(id); if (message) message.dispatched = true; },
+      beforeSend: (item) => this.awaitAdmission(item),
       received: (id) => this.messageStatus.advance(id, "received"),
       get stopped() { return session.stopPromise !== null; }, // `phase` is rewritten by each queue item
       emit: (event) => this.emit(event),
@@ -1894,6 +1930,12 @@ export class AgentConversation implements AgentClient, Bridgeable {
 
   /** Take back a message that has not been sent yet. Returns whether it was still pending. */
   withdraw(id: PendingMessageId): boolean {
+    const admission = this.admissions.get(id);
+    if (admission && !admission.cancelled && this.acceptedMessages.get(id)?.dispatched === false) {
+      admission.cancelled = true;
+      if (!this.steering.withdraw(id)) this.steering.dropped([admission.item]);
+      return true;
+    }
     return this.steering.withdraw(id) || (this.controller.withdrawInput !== undefined &&
       this.backendTurns.withdrawable(id) === "local" && this.backendTurns.confirmWithdrawal(id, messages => this.steering.dropped(messages)));
   }
@@ -1949,6 +1991,17 @@ export class AgentConversation implements AgentClient, Bridgeable {
   ): PromptHandle {
     const id = this.mintTurnId();
     const promise = new Promise<AgentSessionPromptResult>((resolve, reject) => {
+      let settling = false;
+      const settle = (finish: () => void) => {
+        if (settling) return;
+        settling = true;
+        const admission = this.admissions.get(id);
+        void (admission?.promise ?? Promise.resolve()).catch(() => undefined).then(() => {
+          this.ownerLifecycle?.releaseInput?.(id);
+          this.admissions.delete(id);
+          finish();
+        });
+      };
       if (this.phase === "stopped") {
         reject(new Error("AgentSession is stopped"));
         return;
@@ -1984,16 +2037,17 @@ export class AgentConversation implements AgentClient, Bridgeable {
           this.acceptedMessages.delete(id);
           // Settled as cancelled before any turn took it: withdrawn (the tracker ignores it once taken).
           if (result.status === "cancelled") this.messageStatus.end(id, "withdrawn");
-          resolve(result);
+          settle(() => resolve(result));
         },
         reject: (error) => {
           this.acceptedMessages.delete(id);
           this.messageStatus.end(id, "failed");
-          reject(error);
+          settle(() => reject(error));
         },
       };
       this.acceptedMessages.set(id, { order: ++this.acceptedMessageCount, dispatched: false });
       this.messageStatus.accept(id);
+      this.admitInput(item);
       if (steerIntoRunningTurn(this.backendTurnHost(), this.controller, item)) return;
       this.operations.enqueue(item);
       this.steering.accepted(item);
@@ -2239,8 +2293,10 @@ export class AgentConversation implements AgentClient, Bridgeable {
     });
   }
 
+  private pumpGeneration = 0;
   private async pump(): Promise<void> {
     if (this.operations.isDraining) return;
+    const generation = ++this.pumpGeneration;
     try {
       await this.operations.drain(async (item) => {
         this.phase = item.kind === "prompt" || item.kind === "backend_turn"
@@ -2258,6 +2314,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
           : item.kind === "set_config" ? item.operationId
           : item.kind === "set_mode" ? item.transitionId
           : null;
+        if (item.kind === "prompt" && !await this.awaitAdmission(item)) return;
         if (item.kind === "prompt" && this.controller.conversationCapabilities.nativeSteering) {
           // Backend-scheduled: the session never combines or cancels to steer; the message settles with the turn that takes it.
           const message = this.steering.prepareRun({ ...item, delivery: "queue" }) as PromptQueueItem;
@@ -2286,7 +2343,8 @@ export class AgentConversation implements AgentClient, Bridgeable {
               const message = this.acceptedMessages.get(id);
               return message && { ...message, queued: queued.has(id) };
             });
-            for (const id of run.messageIds) this.acceptedMessages.get(id)!.dispatched = true;
+            for (const id of run.messageIds) { const accepted = this.acceptedMessages.get(id); if (accepted) accepted.dispatched = true; }
+            if (!await this.awaitAdmission(prompt)) return;
             // Registered before `send`: this controller reports `turn_started` inside the call, and
             // the session emits it then (with its cause), at the same moment as before.
             this.sentRuns.set(prompt.turnId, { run });
@@ -2464,9 +2522,12 @@ export class AgentConversation implements AgentClient, Bridgeable {
         this.settleIdleIfDrained();
       }, () => this.steering.takeNext());
     } finally {
-      this.runningOperationId = null;
-      if (this.phase !== "stopped") this.phase = "idle";
-      this.emitStateIfChanged();
+      // A settled handle can start a new drain before the previous drain unwinds.
+      if (generation === this.pumpGeneration) {
+        this.runningOperationId = null;
+        if (this.phase !== "stopped") this.phase = "idle";
+        this.emitStateIfChanged();
+      }
     }
   }
 
@@ -3983,6 +4044,12 @@ export class AgentConversation implements AgentClient, Bridgeable {
     if (this.stopPromise) return this.stopPromise;
     // Publish the terminal state synchronously and share teardown with later callers.
     this.phase = "stopped";
+    for (const admission of this.admissions.values()) {
+      if (!this.acceptedMessages.get(admission.item.turnId)?.dispatched) {
+        admission.cancelled = true;
+        this.steering.dropped([admission.item]);
+      }
+    }
     const failures: unknown[] = [];
     const cancel = captureStopFailure(() => this.cancelRunning("stop", { clearQueue: true }), failures);
     const native = this.controller.withdrawInput !== undefined;
@@ -4001,6 +4068,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
       } catch (error) {
         failures.push(error);
       }
+      await this.admissionWrite;
       await this.ownerRecordWrite.catch((error) => {
         this.log.warn("owned_runtime_persistence_failed", { error: String(error) });
       });

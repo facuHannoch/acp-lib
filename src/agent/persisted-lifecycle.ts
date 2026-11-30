@@ -51,6 +51,8 @@ import { isMediaPart, type ResolvedPart } from "../media/parts.ts";
 import type { MediaStore } from "../media/store.ts";
 
 export class PersistedConversationLifecycle implements AgentConversationOwnerLifecycle {
+  private readonly admitted = new Map<string, { resolved: readonly ResolvedPart[]; participant: ParticipantRef }>();
+  releaseInput(id: string): void { this.admitted.delete(id); }
   private readonly outputMedia = new WeakMap<object, string>();
   private readonly deliveredMessages = new Map<string, { ids: readonly string[]; throughSequence: number }>();
   get reminders() { return this.agent.reminders; }
@@ -82,7 +84,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     if (written.recordingError) throw written.recordingError;
   }
 
-  async beforePrompt(input: OwnedPromptInput) {
+  async admitPrompt(input: OwnedPromptInput): Promise<void> {
     // A combined prompt records each original message as it was sent, under the same operation.
     const parts = input.parts ?? [{
       id: input.operationId,
@@ -108,6 +110,39 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     const participants: ParticipantRef[] = [];
     for (const part of parts) participants.push(await this.resolveParticipant(part.participantId));
     const participant = participants[0]!;
+    const records: ConversationRecord[] = [];
+    await this.agent.persistence.transaction(async (scope) => {
+      const contents = await Promise.all(resolved.map((message) =>
+        persistParts(message, this.conversationId, this.mediaStore(scope), this.settings.capture.media)));
+      const userRecords = parts.map((part, index): NewConversationRecord => ({
+        recordId: `${part.id}:user`,
+        agentSessionId: this.agent.id,
+        agentConversationId: this.conversationId,
+        kind: "message",
+        timestamp: new Date().toISOString(),
+        inputMessageId: part.id,
+        role: "user",
+        participantId: participants[index]!.id,
+        ...(part.consumerMetadata !== undefined ? { consumerMetadata: part.consumerMetadata } : {}),
+        content: contents[index]!,
+        status: "completed",
+      }));
+      await this.persistObservationsInTransaction(scope, userRecords, true, records);
+    });
+    for (const [index, part] of parts.entries()) this.admitted.set(part.id, { resolved: resolved[index]!, participant: participants[index]! });
+    this.agent.publishCommittedRecords(records);
+    if (this.settings.auditLog) this.agent.audit?.notifyPending();
+    await this.updateIdentity(records);
+  }
+
+  async beforePrompt(input: OwnedPromptInput) {
+    const parts = input.parts ?? [{ id: input.operationId, text: input.text, messageParts: input.messageParts,
+      attachments: input.attachments, participantId: input.participantId, consumerMetadata: input.consumerMetadata }];
+    // Internal turns can enter directly without public prompt admission.
+    for (const part of parts) if (!this.admitted.has(part.id)) await this.admitPrompt({ ...input, ...part, operationId: part.id, parts: undefined });
+    const resolved = parts.map(part => this.admitted.get(part.id)!.resolved);
+    const participants = parts.map(part => this.admitted.get(part.id)!.participant);
+    const participant = participants[0]!;
     const identity = this.settings.role === "worker" ? {} : await this.agent.identity.load({
       agentSessionId: this.agent.id,
       agentConversationId: this.conversationId,
@@ -119,32 +154,8 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
         ? { timeoutMs: this.settings.identityTimeoutMs }
         : {}),
     });
-    const records: ConversationRecord[] = [];
-    await this.agent.persistence.transaction(async (scope) => {
-      const contents = await Promise.all(resolved.map((message) =>
-        persistParts(message, this.conversationId, this.mediaStore(scope), this.settings.capture.media)));
-      const userRecords = parts.map((part, index): NewConversationRecord => ({
-        recordId: index === 0 ? `${input.operationId}:user` : `${input.operationId}:user:${index + 1}`,
-        agentSessionId: this.agent.id,
-        agentConversationId: this.conversationId,
-        kind: "message",
-        timestamp: new Date().toISOString(),
-        operationId: input.operationId,
-        role: "user",
-        participantId: participants[index]!.id,
-        ...(part.consumerMetadata !== undefined ? { consumerMetadata: part.consumerMetadata } : {}),
-        content: contents[index]!,
-        status: "completed",
-        metadata: JSON.stringify({ operationId: input.operationId }),
-      }));
-      await this.persistObservationsInTransaction(scope, userRecords, true, records);
-    });
-    this.agent.publishCommittedRecords(records);
-    if (this.settings.auditLog) this.agent.audit?.notifyPending();
-    await this.updateIdentity(records);
-    // Read after the user record commits so a concurrent append falls in this turn or the next.
-    const currentUserSequence = records[0]?.sequence
-      ?? ((await this.agent.persistence.conversations.get(this.conversationId))!.latestSequence + 1);
+    // Freeze the out-of-band selection at dispatch, independently of admission order.
+    const currentUserSequence = ((await this.agent.persistence.conversations.get(this.conversationId))!.latestSequence + 1);
     const outOfBand = await pendingOutOfBandMessages(this.agent.persistence, this.conversationId,
       input.targetProviderContextId, currentUserSequence);
     const ordered: ResolvedPart[] = resolved.flatMap((parts, index) => [

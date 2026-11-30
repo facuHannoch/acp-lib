@@ -225,19 +225,7 @@ export class NativeController implements ConversationController, ChannelPort {
    * no turn and ignores `run.turnId`: the harness reports which turn takes each input.
    */
   async send(run: TurnRun): Promise<void> {
-    if (new Set(run.messageIds).size !== run.messageIds.length) throw new Error("a run repeats a message id");
-    if (this.#stopped) throw new Error("the conversation is stopped");
-    const media = this.conversationCapabilities.backend?.media;
-    const requireMedia = (kind: MediaKind) => {
-      if (!media?.[kind]) throw new UnsupportedError(`a native conversation does not support ${kind} input`);
-    };
-    // Validate the whole run before the host can persist or deliver any of its messages.
-    for (const message of run.messages) {
-      for (const part of message.messageParts ?? []) {
-        if (isMediaPart(part)) requireMedia(part.mimeType === "image/svg+xml" ? "file" : part.kind);
-      }
-      for (const attachment of message.attachments ?? []) requireMedia(mediaKind(attachment.mimeType));
-    }
+    this.validateInput(run);
     // The harness assigns turn ids after acceptance. Use the input's id before any push.
     for (const message of run.messages) {
       if (message.beforeDispatch) await message.beforeDispatch(message.id);
@@ -253,6 +241,23 @@ export class NativeController implements ConversationController, ChannelPort {
         text: message.text,
         ...(message.nativePolicy === undefined ? {} : { policy: message.nativePolicy }),
       });
+    }
+  }
+
+  /** Shared admission/dispatch validation, with no provider side effects. */
+  validateInput(run: TurnRun): void {
+    if (new Set(run.messageIds).size !== run.messageIds.length) throw new Error("a run repeats a message id");
+    if (this.#stopped) throw new Error("the conversation is stopped");
+    const media = this.conversationCapabilities.backend?.media;
+    const requireMedia = (kind: MediaKind) => {
+      if (!media?.[kind]) throw new UnsupportedError(`a native conversation does not support ${kind} input`);
+    };
+    // Validate the whole run before the host can persist or deliver any of its messages.
+    for (const message of run.messages) {
+      for (const part of message.messageParts ?? []) {
+        if (isMediaPart(part)) requireMedia(part.mimeType === "image/svg+xml" ? "file" : part.kind);
+      }
+      for (const attachment of message.attachments ?? []) requireMedia(mediaKind(attachment.mimeType));
     }
   }
 
