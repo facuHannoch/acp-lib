@@ -4501,11 +4501,14 @@ export class AgentConversation implements AgentClient, Bridgeable {
   private observeMessageStatus(event: AgentSessionEvent): void {
     if (event.kind === "message_status" && this.ownerLifecycle?.recordMessageStatus) {
       const admission = this.admissions.get(event.id);
-      if (admission || this.admittedInputIds.has(event.id)) {
+      if (admission || event.status !== "queued") {
         const write = (this.statusWrites.get(event.id) ?? admission?.promise.catch(() => undefined) ?? Promise.resolve())
           .then(() => this.ownerLifecycle!.recordMessageStatus!(event.id, event.status));
         this.statusWrites.set(event.id, write);
         void write.catch(() => this.markManagedPersistenceUnhealthy());
+        void write.finally(() => {
+          if (!this.admissions.has(event.id) && this.statusWrites.get(event.id) === write) this.statusWrites.delete(event.id);
+        }).catch(() => undefined);
       }
     }
     const native = this.controller?.conversationCapabilities?.supervision === "backend";

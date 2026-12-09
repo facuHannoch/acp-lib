@@ -482,17 +482,29 @@ export class Agent {
    *
    * @internal
    */
-  async publishCommittedRecords(records: readonly ConversationRecord[]): Promise<void> {
-    const published: ConversationRecord[] = [];
+  private publicationTail: Promise<void> = Promise.resolve();
+  publishCommittedRecords(records: readonly ConversationRecord[]): Promise<void> {
+    // Marker writes can queue behind unrelated commits. Preserve publication order
+    // across batches while allowing later batches to proceed after one fails.
+    const published = this.publicationTail.then(() => this.publishRecordsNow(records));
+    this.publicationTail = published.catch(() => undefined);
+    return published;
+  }
+
+  private async publishRecordsNow(records: readonly ConversationRecord[]): Promise<void> {
+    const failures: unknown[] = [];
     for (const record of records) {
+      let published = record;
       if (record.kind === "message" && record.role === "assistant" && record.logicalMessageId) {
         try {
           const deliveryStatus = await this.persistence.messages.markAssistantMessageSent(record.agentConversationId, record.logicalMessageId);
-          published.push(Object.freeze({ ...record, deliveryStatus }));
-        } catch (error) { throw new MessagePersistenceError(error); }
-      } else published.push(record);
+          published = Object.freeze({ ...record, deliveryStatus });
+        } catch (error) { failures.push(error); continue; }
+      }
+      // One failed publication must not suppress independent committed records.
+      this.eventBus.publish([published]);
     }
-    this.eventBus.publish(published);
+    if (failures.length) throw new MessagePersistenceError(failures.length === 1 ? failures[0] : new AggregateError(failures, "Assistant publication failed"));
   }
 
   private nativeOperationHost(): NativeHarnessHost {

@@ -167,7 +167,7 @@ async function readRecords(
       ...(cursor ? { cursor } : {}),
     });
     records.push(...page.records.filter(record => !(record.kind === "message" && record.role === "user" && record.inputMessageId
-      && ["queued", "received", "withdrawn", "failed"].includes(record.deliveryStatus ?? "queued"))));
+      && ["withdrawn", "failed"].includes(record.deliveryStatus ?? ""))));
     cursor = page.nextCursor;
   } while (cursor);
   return Object.freeze(records);

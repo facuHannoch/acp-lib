@@ -71,9 +71,8 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
   }
   private readonly capturedInputs = new Set<string>();
   async recordMessageStatus(id: string, status: import("../message-status.ts").MessageStatus): Promise<void> {
-    if (!this.capturedInputs.has(id)) return;
     const result = await this.agent.persistence.messages.updateDeliveryStatus(this.conversationId, id, status);
-    if (result === "missing") throw new Error(`Missing captured input ${id}`);
+    if (result === "missing" && this.capturedInputs.has(id)) throw new Error(`Missing captured input ${id}`);
   }
   private readonly admitted = new Map<string, { resolved: readonly ResolvedPart[]; participant: ParticipantRef }>();
   releaseInput(id: string): void { this.admitted.delete(id); this.capturedInputs.delete(id); }
@@ -238,7 +237,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
       await this.persistObservationsInTransaction(persistence, prepared, true, persisted);
       if (status === "completed") {
         // Completion is durable delivery evidence even if a live native receipt was missed.
-        for (const id of input.messageIds) if (this.capturedInputs.has(id)) {
+        for (const id of input.messageIds) {
           await persistence.messages.updateDeliveryStatus(this.conversationId, id, "delivered");
         }
         await persistence.workerDelivery?.recordFinal(

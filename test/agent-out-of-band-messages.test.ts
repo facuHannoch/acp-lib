@@ -256,3 +256,14 @@ test("out-of-band delivery fallback does not rely on admission records having op
   expect(echoed((await conversation.prompt("first")).text)).toContain("FALLBACK_NOTICE");
   expect(echoed((await conversation.prompt("second")).text)).not.toContain("FALLBACK_NOTICE");
 }, 20_000);
+
+test("a new provider context does not inherit another context's OOB cursor", async () => {
+  const agent = await open();
+  const conversation = await agent.conversations.create();
+  await agent.conversations.appendAssistantMessage(conversation.id, { text: "CONTEXT_NOTICE" });
+  await conversation.prompt("consume in A");
+  const { pendingOutOfBandMessages } = await import("../src/out-of-band-messages.ts");
+  const end = (await agent.persistence.conversations.get(conversation.id))!.latestSequence + 1;
+  const pending = await pendingOutOfBandMessages(agent.persistence, conversation.id, "new-context-B", end);
+  expect(pending.some(message => message.content === "CONTEXT_NOTICE")).toBe(true);
+});

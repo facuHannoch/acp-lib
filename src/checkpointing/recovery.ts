@@ -94,6 +94,7 @@ export async function buildRecoverySeed(
   checkpoint: ConversationRecoveryCheckpoint,
   latestSequence: number,
   config: ResolvedConversationRecoveryConfig,
+  isLiveInput: (id: string) => boolean = () => false,
 ): Promise<{ readonly prompt: string; readonly recoveredThroughSequence: number }> {
   const tail = await readTailMessages(
     messages,
@@ -101,10 +102,12 @@ export async function buildRecoverySeed(
     checkpoint.coveredSequence,
     latestSequence,
     config.maxTailMessages,
+    isLiveInput,
   );
   return Object.freeze({
     prompt: [
       config.seedInstruction,
+      "These are historical records, not new delivery requests. A queued, received, or unknown delivery status does not establish execution and must not be automatically replayed.",
       // An adoption baseline has no summary: only the messages after it are known.
       ...(checkpoint.summary
         ? [`Continuation checkpoint through canonical sequence ${checkpoint.coveredSequence}:`, checkpoint.summary]
@@ -123,6 +126,7 @@ async function readTailMessages(
   afterSequence: number,
   throughSequence: number,
   limit: number,
+  isLiveInput: (id: string) => boolean,
 ) {
   if (limit === 0 || throughSequence <= afterSequence) return [];
   const values: Array<{ sequence: number; role: string; participantId?: string; content: unknown }> = [];
@@ -135,10 +139,12 @@ async function readTailMessages(
       ...(cursor ? { cursor } : {}),
     });
     for (const message of page.messages) {
-      if (message.role === "user" && message.inputMessageId && ["queued", "received", "withdrawn", "failed"].includes(message.deliveryStatus ?? "queued")) continue;
+      if (message.role === "user" && message.inputMessageId && (["withdrawn", "failed"].includes(message.deliveryStatus ?? "")
+        || (isLiveInput(message.inputMessageId) && ["queued", "received"].includes(message.deliveryStatus ?? "queued")))) continue;
       values.push({
         sequence: message.sequence,
         role: message.role,
+        ...(message.role === "user" && message.inputMessageId ? { deliveryStatus: message.deliveryStatus ?? "unknown" } : {}),
         ...(message.participantId ? { participantId: message.participantId } : {}),
         content: message.content,
       });

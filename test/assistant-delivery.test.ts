@@ -98,3 +98,22 @@ test("interruption between saved sent and emission retains sent without claiming
     expect(await restored.acknowledgeAssistantMessage(assistant.logicalMessageId!, "received")).toBe("updated");
   } finally { await rig.clean(); }
 }, 30_000);
+
+test("a failed batch marker does not suppress independent successful publications", async () => {
+  const rig = await nativeRig();
+  try {
+    const agent = await rig.open(), conversation = await agent.conversations.create();
+    const records = [];
+    for (const id of ["one", "two", "three"]) records.push(await agent.persistence.records.append({
+      recordId: id, agentSessionId: agent.id, agentConversationId: conversation.id,
+      kind: "message", role: "assistant", logicalMessageId: id, content: id, timestamp: new Date().toISOString(),
+    }));
+    const mark = agent.persistence.messages.markAssistantMessageSent.bind(agent.persistence.messages);
+    agent.persistence.messages.markAssistantMessageSent = async (id, logicalId) => { if (logicalId === "two") throw new Error("busy"); return mark(id, logicalId); };
+    const emitted: string[] = [];
+    agent.events.subscribe(({ event }) => { emitted.push(event.record.recordId); });
+    await expect(agent.publishCommittedRecords(records)).rejects.toThrow("persist");
+    expect(emitted).toEqual(["one", "three"]);
+    expect(await conversation.getAssistantMessageDeliveryStatus("two")).toEqual({ kind: "message" });
+  } finally { await rig.clean(); }
+}, 30_000);

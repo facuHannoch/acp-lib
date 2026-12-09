@@ -498,6 +498,7 @@ export class DefaultAgentConversationManager implements AgentConversationManager
         checkpoint,
         summary.latestSequence,
         recovery,
+        inputId => this.live.get(id)?.hasLiveInput(inputId) ?? false,
       );
       config.onRecoveryProgress?.({ stage: "creating_session", checkpointId: checkpoint.checkpointId });
       const conversation = await fresh();

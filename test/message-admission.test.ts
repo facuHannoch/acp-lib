@@ -142,5 +142,61 @@ test("stopping an ACP combined run during its second admission settles every han
     expect((await a).status).toBe("cancelled");
     expect((await b).status).toBe("cancelled");
     await stopped;
+    const users = (await agent.persistence.messages.list(conversation.id)).messages.filter(m => m.role === "user");
+    expect(users.filter(m => m.inputMessageId === a.id || m.inputMessageId === b.id).map(m => m.deliveryStatus)).toEqual(["withdrawn", "withdrawn"]);
   } finally { firstGate.resolve(); secondGate.resolve(); await rig.clean(); }
+}, 30_000);
+
+test("a rejected native steer never reaches a running turn", async () => {
+  const rig = await nativeRig();
+  const { hold, reply } = await import("./native/support.ts");
+  try {
+    rig.script([hold("failed-steer"), reply("done")]);
+    const agent = await rig.open(), conversation = await agent.conversations.create();
+    const entered = Promise.withResolvers<void>();
+    const first = conversation.prompt("first", { onActivity: event => { if (event.kind === "tool") entered.resolve(); } });
+    await entered.promise;
+    const lifecycle = (conversation as unknown as { ownerLifecycle: AgentConversationOwnerLifecycle }).ownerLifecycle;
+    lifecycle.admitPrompt = async () => { throw new Error("steer admission failed"); };
+    const pushed: string[] = [];
+    const push = agent.nativeHarness!.push.bind(agent.nativeHarness!);
+    agent.nativeHarness!.push = async input => { pushed.push(input.text); return push(input); };
+    const steer = conversation.prompt({ text: "must not run", delivery: "steer" });
+    await expect(steer).rejects.toThrow("steer admission failed");
+    rig.release("failed-steer");
+    await first;
+    expect(pushed).not.toContain("must not run");
+    const state = conversation as unknown as { acceptedMessages: Map<string, unknown>; backendTurns: { withdrawable(id: string): unknown } };
+    expect(state.acceptedMessages.has(steer.id)).toBe(false);
+    expect(state.backendTurns.withdrawable(steer.id)).toBeUndefined();
+  } finally { rig.release("failed-steer"); await rig.clean(); }
+}, 30_000);
+
+test("late delivery evidence is persisted after input cache release", async () => {
+  const rig = await nativeRig();
+  try {
+    const agent = await rig.open(), conversation = await agent.conversations.create();
+    const lifecycle = (conversation as unknown as { ownerLifecycle: AgentConversationOwnerLifecycle }).ownerLifecycle;
+    await lifecycle.admitPrompt!({ operationId: "late-input", agentSessionId: agent.id, agentConversationId: conversation.id, text: "late evidence" });
+    lifecycle.releaseInput!("late-input");
+    await lifecycle.recordMessageStatus!("late-input", "seen");
+    expect((await agent.persistence.messages.list(conversation.id)).messages.find(m => m.inputMessageId === "late-input")?.deliveryStatus).toBe("seen");
+  } finally { await rig.clean(); }
+}, 30_000);
+
+test("a late seen receipt after handle settlement advances persisted status", async () => {
+  const rig = await nativeRig();
+  try {
+    const agent = await rig.open(), conversation = await agent.conversations.create();
+    const session = conversation as unknown as { observeMessageStatus(event: import("../src/agent-conversation-contracts.ts").AgentSessionEvent): void };
+    const observe = session.observeMessageStatus.bind(session);
+    let delaySeen = true;
+    session.observeMessageStatus = event => { if (delaySeen && event.kind === "items_receipt" && event.milestone === "seen") return; observe(event); };
+    const handle = conversation.prompt("late receipt");
+    const result = await handle;
+    expect((await agent.persistence.messages.list(conversation.id)).messages.find(m => m.inputMessageId === handle.id)?.deliveryStatus).toBe("delivered");
+    delaySeen = false;
+    observe({ kind: "items_receipt", turnId: result.operationId, itemIds: [handle.id], milestone: "seen" });
+    await until(async () => (await agent.persistence.messages.list(conversation.id)).messages.find(m => m.inputMessageId === handle.id)?.deliveryStatus === "seen");
+  } finally { await rig.clean(); }
 }, 30_000);

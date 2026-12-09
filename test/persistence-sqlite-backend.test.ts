@@ -1489,5 +1489,32 @@ test("root delivery writes cannot join an unrelated transaction that rolls back"
   await rollback;
   await Promise.all([sent, received, seen]);
   expect(await backend.messages.getAssistantMessageDeliveryStatus(id, "output")).toEqual({ kind: "message", status: "received" });
+  await expect(backend.transaction(async scope => {
+    await scope.messages.acknowledgeAssistantMessage(id, "output", "seen");
+    throw new Error("scoped rollback");
+  })).rejects.toThrow("scoped rollback");
+  expect(await backend.messages.getAssistantMessageDeliveryStatus(id, "output")).toEqual({ kind: "message", status: "received" });
   expect((await backend.messages.list(id)).messages.find(m => m.role === "user")?.deliveryStatus).toBe("seen");
+});
+
+
+test("recovery retains uncertain historical input while excluding live pending and terminal inputs", async () => {
+  const { backend, agentSessionId } = await openBackend();
+  const id = createAgentConversationId();
+  await backend.conversations.create({ agentSessionId, agentConversationId: id });
+  for (const status of [undefined, "queued", "received", "taken", "withdrawn", "failed"] as const) {
+    await backend.records.append({ ...message(agentSessionId, id, `input-${status}`, "user", `body-${status}`, IMPLICIT_USER_PARTICIPANT_ID),
+      inputMessageId: `input-${status}`, ...(status ? { deliveryStatus: status } : {}) });
+  }
+  const { buildRecoverySeed } = await import("../src/checkpointing/recovery.ts");
+  const { resolveConversationCheckpointingConfig } = await import("../src/checkpointing/config.ts");
+  const checkpoint = { coveredSequence: 0, summary: "baseline" } as import("../src/checkpointing/contracts.ts").ConversationRecoveryCheckpoint;
+  const seed = await buildRecoverySeed(backend.messages, id, checkpoint, 100, resolveConversationCheckpointingConfig().recovery,
+    input => input === "input-queued");
+  expect(seed.prompt).toContain("body-undefined");
+  expect(seed.prompt).toContain("body-received");
+  expect(seed.prompt).toContain("body-taken");
+  expect(seed.prompt).not.toContain("body-queued");
+  expect(seed.prompt).not.toContain("body-withdrawn");
+  expect(seed.prompt).not.toContain("body-failed");
 });

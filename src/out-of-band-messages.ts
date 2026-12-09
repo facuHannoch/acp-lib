@@ -42,7 +42,7 @@ export async function pendingOutOfBandMessages(
   const recordedCursor = await persistence.outOfBandDelivery?.get(conversationId, targetProviderContextId ?? "") ?? 0;
   const watermark = Math.max(
     await recoveredThroughSequence(persistence, conversationId, targetProviderContextId),
-    recordedCursor || await recordedOutOfBandWatermark(persistence, conversationId),
+    persistence.outOfBandDelivery ? recordedCursor : await recordedOutOfBandWatermark(persistence, conversationId),
 
   );
   if (watermark >= currentUserSequence - 1) return [];
