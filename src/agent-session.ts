@@ -1,3 +1,4 @@
+import { cancelledPromptResult } from "./steering/controller.ts";
 import { mediaCapabilitiesOf } from "./conversation-controller/capabilities.ts";
 import { NativeController } from "./native/controller.ts";
 import type { NativeInputPolicy } from "./native/mcp.ts";
@@ -490,7 +491,10 @@ export class AgentConversation implements AgentClient, Bridgeable {
     });
     this.admissions.set(item.turnId, { promise, cancelled: false, item });
     this.admissionWrite = promise.catch(() => undefined);
-    void promise.catch(error => item.reject(error));
+    void promise.catch(error => {
+      this.operations.remove(queued => queued === item);
+      item.reject(error);
+    });
   }
 
   private async awaitAdmission(item: PromptQueueItem): Promise<boolean> {
@@ -498,7 +502,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
       const admission = this.admissions.get(part.id);
       if (!admission) continue;
       try { await admission.promise; } catch (error) { item.reject(error); return false; }
-      if (admission.cancelled || this.stopPromise) return false;
+      if (admission.cancelled || this.stopPromise) { item.resolve(cancelledPromptResult(item)); return false; }
     }
     return true;
   }
@@ -2024,12 +2028,14 @@ export class AgentConversation implements AgentClient, Bridgeable {
         }).then(() => {
           this.ownerLifecycle?.releaseInput?.(id);
           this.admissions.delete(id);
+          this.admittedInputIds.delete(id);
           this.statusWrites.delete(id);
           finish();
         }, error => {
           this.markManagedPersistenceUnhealthy();
           this.ownerLifecycle?.releaseInput?.(id);
           this.admissions.delete(id);
+          this.admittedInputIds.delete(id);
           this.statusWrites.delete(id);
           reject(new MessagePersistenceError(error, settledResult, settledError));
         });
@@ -2066,6 +2072,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
         beforeDispatch,
         ...(nativePolicy === undefined ? {} : { nativePolicy }),
         resolve: (result) => {
+          if (settling) return;
           this.acceptedMessages.delete(id);
           // Settled as cancelled before any turn took it: withdrawn (the tracker ignores it once taken).
           if (result.status === "cancelled") this.messageStatus.end(id, "withdrawn");
@@ -2073,6 +2080,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
           settle(() => resolve(result));
         },
         reject: (error) => {
+          if (settling) return;
           this.acceptedMessages.delete(id);
           this.messageStatus.end(id, "failed");
           settledError = error;

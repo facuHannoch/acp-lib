@@ -135,7 +135,7 @@ async function readTailMessages(
       ...(cursor ? { cursor } : {}),
     });
     for (const message of page.messages) {
-      if (message.role === "user" && message.inputMessageId && message.deliveryStatus !== "seen" && message.deliveryStatus !== "delivered") continue;
+      if (message.role === "user" && message.inputMessageId && ["queued", "received", "withdrawn", "failed"].includes(message.deliveryStatus ?? "queued")) continue;
       values.push({
         sequence: message.sequence,
         role: message.role,

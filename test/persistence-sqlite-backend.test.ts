@@ -1472,3 +1472,22 @@ test("input identities and assistant acknowledgements are conversation-scoped", 
   expect((await backend.messages.list(second)).messages.find(m => m.role === "user")?.deliveryStatus).toBe("queued");
   expect(await backend.messages.getAssistantMessageDeliveryStatus(second, "same-assistant")).toEqual({ kind: "message", status: "sent" });
 });
+
+test("root delivery writes cannot join an unrelated transaction that rolls back", async () => {
+  const { backend, agentSessionId } = await openBackend();
+  const id = createAgentConversationId();
+  await backend.conversations.create({ agentSessionId, agentConversationId: id });
+  await backend.records.append({ ...message(agentSessionId, id, "user", "user", "input", IMPLICIT_USER_PARTICIPANT_ID), inputMessageId: "input", deliveryStatus: "queued" });
+  await backend.records.append({ ...message(agentSessionId, id, "assistant", "assistant", "output"), logicalMessageId: "output" });
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const rollback = backend.transaction(async () => { entered.resolve(); await release.promise; throw new Error("rollback"); }).catch(() => undefined);
+  await entered.promise;
+  const sent = backend.messages.markAssistantMessageSent(id, "output");
+  const received = backend.messages.acknowledgeAssistantMessage(id, "output", "received");
+  const seen = backend.messages.updateDeliveryStatus(id, "input", "seen");
+  release.resolve();
+  await rollback;
+  await Promise.all([sent, received, seen]);
+  expect(await backend.messages.getAssistantMessageDeliveryStatus(id, "output")).toEqual({ kind: "message", status: "received" });
+  expect((await backend.messages.list(id)).messages.find(m => m.role === "user")?.deliveryStatus).toBe("seen");
+});

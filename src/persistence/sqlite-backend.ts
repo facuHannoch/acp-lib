@@ -395,7 +395,7 @@ export class SqliteAgentPersistence implements PersistenceBackend {
         runWrite,
         onAppended,
       ),
-      messages: new SqliteConversationMessagePersistence(this.database),
+      messages: new SqliteConversationMessagePersistence(this.database, runWrite, readChannels),
       checkpoints: new SqliteCheckpointPersistence(this.database, runWrite),
       providerSessions: new SqliteProviderSessionPersistence(this.database, runWrite),
       metering: new SqliteMeteringPersistence(this.database, runWrite),
@@ -1050,38 +1050,40 @@ class SqliteConversationRecordPersistence implements ConversationRecordPersisten
 }
 
 class SqliteConversationMessagePersistence implements ConversationMessagePersistence {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly database: Database, private readonly runWrite: WriteRunner, private readonly runRead: WriteRunner) {}
 
   async markAssistantMessageSent(conversationId: AgentConversationId, logicalMessageId: string): Promise<AssistantDeliveryStatus> {
-    return this.database.transaction(() => {
+    return this.runWrite(() => this.database.transaction(() => {
       const row = latestAssistant(this.database, conversationId, logicalMessageId);
       if (!row) throw new Error("Unknown assistant message");
       if (row.delivery_status) return row.delivery_status;
       this.database.query("UPDATE conversation_messages SET delivery_status = 'sent' WHERE record_row_id = ?").run(row.record_row_id);
       return "sent" as const;
-    }).immediate();
+    }).immediate());
   }
 
   async acknowledgeAssistantMessage(conversationId: AgentConversationId, logicalMessageId: string, status: "received" | "seen") {
     if (status !== "received" && status !== "seen") throw new Error("Invalid assistant acknowledgement");
-    return this.database.transaction(() => {
+    return this.runWrite(() => this.database.transaction(() => {
       const row = latestAssistant(this.database, conversationId, logicalMessageId);
       if (!row) return "missing" as const;
       if (!row.delivery_status) return "not-yet-published" as const;
       if (assistantRank(status) <= assistantRank(row.delivery_status)) return "unchanged" as const;
       this.database.query("UPDATE conversation_messages SET delivery_status = ? WHERE record_row_id = ?").run(status, row.record_row_id);
       return "updated" as const;
-    }).immediate();
+    }).immediate());
   }
 
   async getAssistantMessageDeliveryStatus(conversationId: AgentConversationId, logicalMessageId: string) {
-    const row = latestAssistant(this.database, conversationId, logicalMessageId);
-    return row ? { kind: "message" as const, ...(row.delivery_status ? { status: row.delivery_status } : {}) } : { kind: "missing" as const };
+    return this.runRead(() => {
+      const row = latestAssistant(this.database, conversationId, logicalMessageId);
+      return row ? { kind: "message" as const, ...(row.delivery_status ? { status: row.delivery_status } : {}) } : { kind: "missing" as const };
+    });
   }
 
   async updateDeliveryStatus(conversationId: AgentConversationId, inputMessageId: string, status: MessageStatus) {
     if (!["queued", "received", "taken", "delivered", "seen", "withdrawn", "failed"].includes(status)) throw new Error("invalid user delivery status");
-    return this.database.transaction(() => {
+    return this.runWrite(() => this.database.transaction(() => {
       const row = this.database.query<{ record_row_id: number; delivery_status: MessageStatus | null }, [string, string]>(`
         SELECT m.record_row_id, m.delivery_status FROM conversation_messages m
         JOIN conversation_records r ON r.row_id = m.record_row_id
@@ -1090,7 +1092,7 @@ class SqliteConversationMessagePersistence implements ConversationMessagePersist
       if (!canAdvanceMessageStatus(row.delivery_status ?? undefined, status)) return "unchanged" as const;
       this.database.query("UPDATE conversation_messages SET delivery_status = ? WHERE record_row_id = ?").run(status, row.record_row_id);
       return "updated" as const;
-    }).immediate();
+    }).immediate());
   }
 
 

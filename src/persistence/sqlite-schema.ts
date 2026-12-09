@@ -800,7 +800,7 @@ export function migrateSqliteAgentSchema(database: Database): void {
       if (version > 0 && version < 24) database.exec("DROP INDEX IF EXISTS conversation_messages_input_idx");
       database.exec(`CREATE INDEX IF NOT EXISTS conversation_messages_input_idx
         ON conversation_messages(input_message_id) WHERE input_message_id IS NOT NULL`);
-      if (!messageColumns.includes("delivery_status")) database.exec("ALTER TABLE conversation_messages ADD COLUMN delivery_status TEXT");
+      if (!messageColumns.includes("delivery_status")) database.exec("ALTER TABLE conversation_messages ADD COLUMN delivery_status TEXT CHECK (delivery_status IS NULL OR delivery_status IN ('queued', 'received', 'taken', 'delivered', 'seen', 'withdrawn', 'failed', 'sent'))");
       if (version < SQLITE_AGENT_SCHEMA_VERSION) {
         database.query<unknown, [number, string]>(
           "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",

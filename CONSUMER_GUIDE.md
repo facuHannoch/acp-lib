@@ -3410,3 +3410,19 @@ load; that is not treated as a failure.
 Degraded PTY mode observes raw terminal output but cannot identify ACP tools or permissions. Its
 output silence limits are disabled by default to preserve long-running tools; explicit configured
 limits still apply, and cancellation is bounded.
+
+
+### Persistence API compatibility: durable message delivery
+
+This feature is a breaking persistence-interface change. Custom `PersistenceBackend` implementations
+must implement the four required delivery methods on `messages`: user `updateDeliveryStatus`,
+assistant `markAssistantMessageSent`, `acknowledgeAssistantMessage`, and
+`getAssistantMessageDeliveryStatus`. There is no optional-method fallback. Upgrade the backend
+before upgrading acp-client; an older JavaScript implementation does not satisfy this contract.
+
+User admission records intentionally do not carry a turn `operationId`. Consequently
+`records.list({ operationId })` does not return the admitted prompt, and operation-expansion in
+`listRecent` does not guarantee pairing that prompt with its response when it falls outside the
+selected sequence window. Use chronological message history and `inputMessageId` for admission
+history. Consumers requiring durable input-to-turn grouping need an additional binding design;
+this feature does not supply that association or change insertion order to infer it.

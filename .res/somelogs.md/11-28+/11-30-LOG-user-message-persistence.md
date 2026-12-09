@@ -60,3 +60,24 @@ Testing gaps and accepted limitations:
 - Capture-excluded assistant messages cannot have durable acknowledgements; missing versus not-tracked can become indistinguishable after restart.
 - No automatic local queue replay, unfinished-input reconciliation, historical message backfill, or historical status inference. Detached legacy/v2 transcript behavior remains outside Agent-owned status persistence.
 - Custom persistence implementations must implement the new required methods. The provided SQLite backend is tested; external implementations are not exercised here.
+
+## Atlas review follow-up (2026-12-09)
+
+Verified the read-only review and fixed confirmed races:
+
+1. Admission rejection removes the queued operation before settling/cleanup, preventing dispatch after the caller has observed rejection. Regression test holds an earlier native dispatch, rejects a queued admission, drains the queue, and asserts no rejected input was pushed.
+2. All delivery mutations now use the repository WriteRunner; root mutations wait behind unrelated transactions rather than nesting savepoints inside them. Delivery-state query uses the root read runner too. Regression test queues sent/received/user-seen while an unrelated transaction awaits and then rolls back, and verifies all delivery updates survive.
+4. afterPrompt wraps publication and identity follow-ups in OwnedPromptPostCommitError with the already-committed provider attachment. Preserved the agreed spec behavior that failed sent persistence suppresses publication; did not adopt the suggestion to publish a misleading event despite that failure. Existing owner/assistant failure suites pass. No new dedicated final-only attachment-publication-failure test was added.
+5. Taken inputs are retained in checkpoint/recovery sources. Completed turns also persist delivered for captured inputs inside their completion transaction, without regressing seen or terminal states. Queued/received and terminal withdrawn/failed inputs remain excluded under the no-replay policy.
+6. awaitAdmission cancellation/stop settles the whole combined item; terminal settlement is guarded against repeated callbacks. Regression test stops an ACP combined run while its second admission waits and verifies both handles settle.
+7. Zero/missing out-of-band cursors now consult the completed-record fallback even when a cursor repository exists, preserving old-history delivery suppression.
+9. Settlement cleans admittedInputIds and captured-input bookkeeping as well as admission/status-write maps. This supersedes the earlier lifetime-retention note for settled user inputs.
+10. ALTER TABLE delivery_status now carries the same allowed-value CHECK as fresh schema creation.
+
+Intentional compatibility consequences / remaining review limitation:
+
+- Item 3: required custom-backend methods are explicitly approved by the spec (backward compatibility was waived). Added a prominent consumer-guide migration statement. No optional-method fallback was added.
+- Item 8: user records without turn operation IDs are also explicit in the approved admission model. Operation-scoped reads cannot retrieve admitted inputs, and operation-based recent-page expansion can omit the paired prompt outside its sequence window. Documented this as a known consumer compatibility limitation, not a fixed pagination guarantee. Restoring durable input-to-turn grouping requires a separate association decision; no guessed turn IDs or insertion-order changes were introduced.
+- Publishing committed records despite failed sent persistence would contradict the agreed publication gate. Suppression is retained; attachment post-commit acknowledgement is repaired. Broader internal-inference error handling remains governed by its existing completion path.
+
+Validation: TypeScript passes; 96 tests across six affected suites passed; 45 admission/SQLite tests passed including the two new race regressions; final 41-test gate across admission, supervision, assistant delivery, out-of-band delivery, and consumer history passed. git diff --check passes. No complete harness rerun, performance benchmark, or new process-crash stress suite in this follow-up. The prior unrelated HTTPS EBADF limitation remains recorded above. No newly observed unintended test regression remains in these targeted gates; operation-scoped prompt pairing remains the explicit limitation described above.

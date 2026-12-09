@@ -76,7 +76,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     if (result === "missing") throw new Error(`Missing captured input ${id}`);
   }
   private readonly admitted = new Map<string, { resolved: readonly ResolvedPart[]; participant: ParticipantRef }>();
-  releaseInput(id: string): void { this.admitted.delete(id); }
+  releaseInput(id: string): void { this.admitted.delete(id); this.capturedInputs.delete(id); }
   private readonly outputMedia = new WeakMap<object, string>();
   private readonly deliveredMessages = new Map<string, { ids: readonly string[]; throughSequence: number }>();
   get reminders() { return this.agent.reminders; }
@@ -237,6 +237,10 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
         persistence, records, input.result.messages.map((message) => message.parts), pending);
       await this.persistObservationsInTransaction(persistence, prepared, true, persisted);
       if (status === "completed") {
+        // Completion is durable delivery evidence even if a live native receipt was missed.
+        for (const id of input.messageIds) if (this.capturedInputs.has(id)) {
+          await persistence.messages.updateDeliveryStatus(this.conversationId, id, "delivered");
+        }
         await persistence.workerDelivery?.recordFinal(
           this.conversationId, input.operationId, input.messageIds,
         );
@@ -283,13 +287,13 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     if (status === "completed") for (const id of deliveredIds) pendingOutOfBandParts(this.agent).delete(id);
     this.deliveredMessages.delete(input.operationId);
     for (const [part, ref] of pending) this.outputMedia.set(part, ref);
-    this.trackAssistantCapture(records, persisted);
-    await this.agent.publishCommittedRecords(persisted);
-    if (this.settings.auditLog) this.agent.audit?.notifyPending();
     const commit: OwnedPromptCommitResult = Object.freeze({
       ...(providerAttachment ? { providerAttachment } : {}),
     });
     try {
+      this.trackAssistantCapture(records, persisted);
+      await this.agent.publishCommittedRecords(persisted);
+      if (this.settings.auditLog) this.agent.audit?.notifyPending();
       await this.updateIdentity(Object.freeze(persisted));
       if (status === "completed" && input.identityDeliveryReceipt) {
         await this.agent.identity.delivered?.(input.identityDeliveryReceipt);
