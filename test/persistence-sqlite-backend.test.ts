@@ -1514,6 +1514,10 @@ test("recovery retains uncertain historical input while excluding live pending a
   expect(seed.prompt).toContain("body-undefined");
   expect(seed.prompt).toContain("body-received");
   expect(seed.prompt).toContain("body-taken");
+  expect(seed.prompt).toContain("do not claim the request was executed or completed");
+  const tail = JSON.parse(seed.prompt.split("Canonical messages after the checkpoint:\n")[1]!);
+  expect(tail.map((entry: { executionEvidence?: string }) => entry.executionEvidence)).toEqual(["unconfirmed", "unconfirmed", "unconfirmed"]);
+  expect(tail[0].deliveryStatus).toBe("unknown");
   expect(seed.prompt).not.toContain("body-queued");
   expect(seed.prompt).not.toContain("body-withdrawn");
   expect(seed.prompt).not.toContain("body-failed");

@@ -384,3 +384,38 @@ async function appendMessagePair(
     },
   ]);
 }
+
+test("checkpoint source preserves uncertain execution evidence without changing history", async () => {
+  const root = await mkdtemp(join(tmpdir(), "acp-checkpoint-evidence-"));
+  roots.push(root);
+  let prompt = "";
+  const runtime: InternalInferenceRuntime = { async run(request) {
+    prompt = request.prompt;
+    return { internalInferenceId: request.internalInferenceId, internalSessionId: "evidence-session", adapterId: "test",
+      model: "test", messages: [{ type: "text", text: "summary preserving uncertainty" }], usage: null };
+  } };
+  const agent = await Agent.open({ persistence: { kind: "sqlite", path: join(root, "agent.sqlite") },
+    adapters: { test: { command: ["unused"] } }, defaultAdapterId: "test", checkpointing: { enabled: false },
+    internalInference: { runtime, strategies: [new ConversationCheckpointStrategy()] } });
+  try {
+    const id = createAgentConversationId();
+    await agent.persistence.conversations.create({ agentSessionId: agent.id, agentConversationId: id });
+    for (const status of [undefined, "queued", "received", "taken", "delivered", "seen", "withdrawn", "failed"] as const) {
+      await agent.persistence.records.append({ recordId: `evidence-${status}`, agentSessionId: agent.id, agentConversationId: id,
+        kind: "message", role: "user", timestamp: new Date().toISOString(), content: `body-${status}`, inputMessageId: `input-${status}`,
+        ...(status ? { deliveryStatus: status } : {}) });
+    }
+    await agent.persistence.records.append({ recordId: "legacy", agentSessionId: agent.id, agentConversationId: id,
+      kind: "message", role: "user", timestamp: new Date().toISOString(), content: "legacy input" });
+    const run = await agent.internalInferences!.enqueue({ purpose: "conversation_checkpoint", agentConversationId: id,
+      input: checkpointInput(), sourceFromSequence: 0, sourceThroughSequence: 9, requestedThroughSequence: 9 });
+    await run.result;
+    expect(prompt).toContain("do not claim the request was executed or completed");
+    const records = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+    expect(records.filter((record: { executionEvidence?: string }) => record.executionEvidence === "unconfirmed")).toHaveLength(4);
+    expect(records.find((record: { recordId: string }) => record.recordId === "evidence-undefined").deliveryStatus).toBe("unknown");
+    expect(records.find((record: { recordId: string }) => record.recordId === "legacy").executionEvidence).toBeUndefined();
+    expect(records.some((record: { recordId: string }) => record.recordId === "evidence-withdrawn" || record.recordId === "evidence-failed")).toBe(false);
+    expect((await agent.persistence.records.get("evidence-undefined"))).not.toHaveProperty("deliveryStatus");
+  } finally { await agent.close(); }
+});

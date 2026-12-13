@@ -1,3 +1,4 @@
+import { INPUT_EXECUTION_UNCERTAINTY, inputExecutionEvidence } from "./delivery-evidence.ts";
 import { ProviderSessionReloadUnsupportedError } from "../errors.ts";
 import type { AgentConversationId } from "../agent-ids.ts";
 import type {
@@ -107,7 +108,7 @@ export async function buildRecoverySeed(
   return Object.freeze({
     prompt: [
       config.seedInstruction,
-      "These are historical records, not new delivery requests. A queued, received, or unknown delivery status does not establish execution and must not be automatically replayed.",
+      INPUT_EXECUTION_UNCERTAINTY,
       // An adoption baseline has no summary: only the messages after it are known.
       ...(checkpoint.summary
         ? [`Continuation checkpoint through canonical sequence ${checkpoint.coveredSequence}:`, checkpoint.summary]
@@ -144,6 +145,7 @@ async function readTailMessages(
       values.push({
         sequence: message.sequence,
         role: message.role,
+        ...inputExecutionEvidence(message),
         ...(message.role === "user" && message.inputMessageId ? { deliveryStatus: message.deliveryStatus ?? "unknown" } : {}),
         ...(message.participantId ? { participantId: message.participantId } : {}),
         content: message.content,

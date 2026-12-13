@@ -3434,3 +3434,9 @@ other records continue publishing. `MessagePersistenceError.persistenceError` ca
 `AssistantPublicationError` with `recordId`, `attempts`, original `cause`, and a shutdown `cancelled`
 flag. Multiple failures can be aggregated. Shutdown cancels retry delays and awaits active writes;
 no retry state is replayed after restart. The 25 ms is backoff, not a storage-operation deadline.
+
+Checkpoint summaries and recovery context preserve uncertain execution evidence for historical
+user inputs marked queued, received, taken, or with unknown delivery status. Prompt-only annotations
+instruct the summarizer not to claim execution/completion or automatically replay these inputs.
+Canonical status/history is unchanged. Legacy records retain their previous interpretation;
+withdrawn/failed inputs remain excluded from continuation source construction.

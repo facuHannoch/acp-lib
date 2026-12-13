@@ -1,3 +1,4 @@
+import { INPUT_EXECUTION_UNCERTAINTY, inputExecutionEvidence } from "./delivery-evidence.ts";
 import { formatResponseMessages } from "../response.ts";
 import type { ConversationRecord, PersistenceJsonValue } from "../persistence/backend.ts";
 import type {
@@ -61,7 +62,10 @@ implements InternalInferenceStrategy<ConversationCheckpointPayload> {
     if (through <= from) throw new Error("conversation checkpoint source range is empty");
     const records = await readRecords(context.persistence.records, conversationId, from, through);
     if (!records.length) throw new Error("conversation checkpoint source contains no records");
-    const serialized = JSON.stringify(records);
+    const serialized = JSON.stringify(records.map(record => record.kind === "message" ? {
+      ...record, ...inputExecutionEvidence(record),
+      ...(record.role === "user" && record.inputMessageId && !record.deliveryStatus ? { deliveryStatus: "unknown" } : {}),
+    } : record));
     if (serialized.length + (previous?.summary.length ?? 0) > MAX_CHECKPOINT_SOURCE_CHARS) {
       throw new CheckpointSourceTooLargeError(serialized.length + (previous?.summary.length ?? 0), MAX_CHECKPOINT_SOURCE_CHARS);
     }
@@ -69,6 +73,7 @@ implements InternalInferenceStrategy<ConversationCheckpointPayload> {
       prompt: [
         payload.instruction,
         CHECKPOINT_READ_ONLY_INSTRUCTION,
+        INPUT_EXECUTION_UNCERTAINTY,
         // An adoption baseline is a floor without a summary: nothing to build on, and nothing before it is read.
         previous?.summary
           ? `Previous continuation summary:\n${previous.summary}`
