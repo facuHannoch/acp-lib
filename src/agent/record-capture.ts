@@ -1,3 +1,4 @@
+import { MessagePersistenceError } from "../message-status.ts";
 import { randomUUID } from "node:crypto";
 import {
   type AgentConversationId,
@@ -65,14 +66,29 @@ export async function appendCanonicalRecord(
   return persisted[0];
 }
 
+export interface CommittedRecordsResult {
+  readonly records: readonly ConversationRecord[];
+  readonly publicationErrors: readonly unknown[];
+}
+
+/** Publication cannot change the outcome of a transaction that already committed. */
+export async function publishCommittedObservations(agent: Agent, records: readonly ConversationRecord[]): Promise<CommittedRecordsResult> {
+  try {
+    await agent.publishCommittedRecords(records);
+    return { records, publicationErrors: [] };
+  } catch (error) {
+    return { records, publicationErrors: [error instanceof MessagePersistenceError ? error.persistenceError : error] };
+  }
+}
+
 /** Persist canonical records and their audit intents in one transaction, then publish them. */
 export async function persistConversationObservations(
   agent: Agent,
   settings: ManagerSettings,
   records: readonly NewConversationRecord[],
   audit = true,
-): Promise<readonly ConversationRecord[]> {
-  if (records.length === 0) return Object.freeze([]);
+): Promise<CommittedRecordsResult> {
+  if (records.length === 0) return { records: [], publicationErrors: [] };
   if ((!audit || !settings.auditLog) && records.every((record) => {
     if (record.kind === "message") {
       // Media blocks are recorded under the media level, whatever the message level.
@@ -81,14 +97,14 @@ export async function persistConversationObservations(
     if (record.kind !== "protocol") return settings.capture[record.kind] === "none";
     return settings.capture.protocol.level === "none"
       || !shouldCaptureProtocolMethod(settings.capture.protocol, record.method);
-  })) return Object.freeze([]);
+  })) return { records: [], publicationErrors: [] };
   const persisted: ConversationRecord[] = [];
   await agent.persistence.transaction(async (persistence) => {
     await persistObservationsInTransaction(settings, persistence, records, audit, persisted);
   });
-  await agent.publishCommittedRecords(persisted);
+  const committed = await publishCommittedObservations(agent, Object.freeze(persisted));
   if (audit && settings.auditLog) agent.audit?.notifyPending();
-  return Object.freeze(persisted);
+  return committed;
 }
 
 export async function persistObservationsInTransaction(

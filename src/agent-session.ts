@@ -50,7 +50,9 @@ import type {
   PersistenceJsonValue,
 } from "./persistence/backend.ts";
 import {
+  OwnedPromptPostCommitError,
   type AgentConversationOwnerLifecycle,
+  type OwnedRecordCommitResult,
 } from "./agent-conversation-owner.ts";
 import {
   acknowledgeProviderAttachment,
@@ -737,22 +739,34 @@ export class AgentConversation implements AgentClient, Bridgeable {
     this.emit({ kind: "turn_started", turnId: event.turnId, cause: event.cause });
   }
 
-  private queueOwnedRecord(record: NewConversationRecord, parts?: readonly ResolvedPart[]): void {
-    if (!this.ownerLifecycle?.record) return;
-    this.ownerRecordWrite = this.ownerRecordWrite
-      .then(() => this.ownerLifecycle!.record!(record, parts))
-      .catch((error) => {
-        this.markManagedPersistenceUnhealthy();
-        throw error;
-      });
-    // Preserve failure for the operation drain while observing it immediately.
-    void this.ownerRecordWrite.catch(() => undefined);
+  private readonly turnPublicationOutcomes = new Map<string, { errors: unknown[]; result?: AgentSessionPromptResult }>();
+
+  private queueOwnedRecord(record: NewConversationRecord, parts?: readonly ResolvedPart[]): Promise<OwnedRecordCommitResult | void> {
+    if (!this.ownerLifecycle?.record) return Promise.resolve();
+    let committed: OwnedRecordCommitResult | void;
+    this.ownerRecordWrite = this.ownerRecordWrite.then(async () => {
+      committed = await this.ownerLifecycle!.record!(record, parts);
+      if (record.operationId) this.turnPublicationOutcomes.get(record.operationId)?.errors.push(...(committed?.publicationErrors ?? []));
+    }).catch(error => {
+      if (error instanceof OwnedPromptPostCommitError && record.operationId) {
+        this.turnPublicationOutcomes.get(record.operationId)?.errors.push(...(error.commit.publicationErrors ?? []));
+      }
+      // Only a rejected durable-write/hook path poisons recording; publication is an outcome.
+      this.markManagedPersistenceUnhealthy();
+      throw error instanceof OwnedPromptPostCommitError ? error.cause ?? error : error;
+    });
+    const result = this.ownerRecordWrite.then(() => committed);
+    void result.catch(() => undefined);
+    return result;
   }
 
   private async recordOwned(record: NewConversationRecord): Promise<void> {
-    if (!this.ownerLifecycle?.record) return;
-    this.queueOwnedRecord(record);
-    await this.ownerRecordWrite;
+    const committed = await this.queueOwnedRecord(record);
+    // Imported/direct writes have no turn settlement boundary; report their delivery failure here.
+    if ((!record.operationId || !this.turnPublicationOutcomes.has(record.operationId)) && committed?.publicationErrors?.length) {
+      throw new MessagePersistenceError(committed.publicationErrors.length === 1 ? committed.publicationErrors[0]
+        : new AggregateError(committed.publicationErrors, "Record publication failed"));
+    }
   }
 
   private markManagedPersistenceUnhealthy(): void {
@@ -3486,8 +3500,20 @@ export class AgentConversation implements AgentClient, Bridgeable {
   }
 
   /** Runs one prompt turn; the turn itself lives in `src/conversation-turns/run-turn.ts`. */
-  private runPrompt(turn: TurnContext): Promise<AgentSessionPromptResult> {
-    return runTurn(this.turnRunContext(), turn);
+  private async runPrompt(turn: TurnContext): Promise<AgentSessionPromptResult> {
+    const outcome: { errors: unknown[]; result?: AgentSessionPromptResult } = { errors: [] };
+    this.turnPublicationOutcomes.set(turn.turnId, outcome);
+    try {
+      let result: AgentSessionPromptResult | undefined;
+      let executionError: unknown;
+      let failed = false;
+      try { result = await runTurn(this.turnRunContext(), turn); }
+      catch (error) { failed = true; executionError = error; }
+      if (outcome.errors.length) throw new MessagePersistenceError(outcome.errors.length === 1 ? outcome.errors[0]
+        : new AggregateError(outcome.errors, "Turn publication failed"), result ?? outcome.result, executionError);
+      if (failed) throw executionError;
+      return result!;
+    } finally { this.turnPublicationOutcomes.delete(turn.turnId); }
   }
 
   /** What a turn reads and changes in this session (`TurnRunContext`), read live through getters. */
@@ -3536,6 +3562,8 @@ export class AgentConversation implements AgentClient, Bridgeable {
         queueRecord: (record, parts) => this.queueOwnedRecord(record, parts),
         recordNow: (record) => this.recordOwned(record),
         get recordWrite() { return session.ownerRecordWrite; },
+        recordPublicationErrors: (id, errors) => { this.turnPublicationOutcomes.get(id)?.errors.push(...errors); },
+        recordProviderResult: (id, result) => { const outcome = this.turnPublicationOutcomes.get(id); if (outcome) outcome.result = result; },
       },
       turn: {
         begin: (turnId) => this.beginTurn(turnId),

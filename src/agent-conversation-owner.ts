@@ -67,7 +67,12 @@ export interface OwnedPromptCompleted extends OwnedPromptInput, OwnedPromptTurnM
   readonly providerAttachment: ProviderAttachmentState;
 }
 
-export interface OwnedPromptCommitResult {
+export interface OwnedRecordCommitResult {
+  /** Content committed; these failures concern subsequent publication only. */
+  readonly publicationErrors?: readonly unknown[];
+}
+
+export interface OwnedPromptCommitResult extends OwnedRecordCommitResult {
   readonly providerAttachment?: ProviderAttachmentCommitAcknowledgement;
 }
 
@@ -102,7 +107,7 @@ export interface AgentConversationOwnerLifecycle {
   /** The participant that history imported from an adopted provider session is attributed to. */
   importParticipant?(): Promise<ParticipantRef>;
   afterPrompt(input: OwnedPromptCompleted): Promise<OwnedPromptCommitResult | void>;
-  promptFailed(input: OwnedPromptFailed): Promise<void>;
+  promptFailed(input: OwnedPromptFailed): Promise<OwnedRecordCommitResult | void>;
   /** Durably commit one normalized operation record and its bounded next state. */
   meteringRecorded?(record: OperationMeteringRecord): Promise<void>;
   /** Persist a bounded state change that did not itself mint an operation record. */
@@ -120,5 +125,5 @@ export interface AgentConversationOwnerLifecycle {
     readonly activatedAt: string;
   }): Promise<void>;
   /** Append a typed non-message runtime observation under the owner's capture policy. */
-  record?(record: NewConversationRecord, parts?: readonly ResolvedPart[]): Promise<void>;
+  record?(record: NewConversationRecord, parts?: readonly ResolvedPart[]): Promise<OwnedRecordCommitResult | void>;
 }

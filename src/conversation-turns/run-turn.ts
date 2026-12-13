@@ -246,6 +246,7 @@ export async function runTurn(ctx: TurnRunContext, turn: TurnContext): Promise<A
     });
 
     completedResult = result;
+    ctx.owner.recordProviderResult?.(turnId, result);
 
     // Phase 6: Agent-owned afterPrompt.
     await ctx.owner.recordWrite;
@@ -269,6 +270,7 @@ export async function runTurn(ctx: TurnRunContext, turn: TurnContext): Promise<A
       };
       try {
         const committed = await ctx.owner.lifecycle.afterPrompt(completed);
+        ctx.owner.recordPublicationErrors?.(turnId, committed?.publicationErrors ?? []);
         if (committed?.providerAttachment) {
           ctx.session.providerAttachment = acknowledgeProviderAttachment(
             ctx.session.providerAttachment,
@@ -277,6 +279,7 @@ export async function runTurn(ctx: TurnRunContext, turn: TurnContext): Promise<A
         }
       } catch (error) {
         if (error instanceof OwnedPromptPostCommitError) {
+          ctx.owner.recordPublicationErrors?.(turnId, error.commit.publicationErrors ?? []);
           if (error.commit.providerAttachment) {
             ctx.session.providerAttachment = acknowledgeProviderAttachment(
               ctx.session.providerAttachment,
@@ -315,7 +318,8 @@ export async function runTurn(ctx: TurnRunContext, turn: TurnContext): Promise<A
         messages,
         messageEnds,
         error: err,
-      }).catch((persistenceError) => {
+      }).then(committed => { ctx.owner.recordPublicationErrors?.(turnId, committed?.publicationErrors ?? []); }).catch((persistenceError) => {
+        if (persistenceError instanceof OwnedPromptPostCommitError) ctx.owner.recordPublicationErrors?.(turnId, persistenceError.commit.publicationErrors ?? []);
         ctx.log.warn("owned_prompt_failure_persistence_failed", { error: String(persistenceError) });
       });
     }

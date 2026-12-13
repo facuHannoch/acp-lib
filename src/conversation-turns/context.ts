@@ -106,6 +106,8 @@ export interface TurnRunContext {
     recordNow(record: NewConversationRecord): Promise<void>;
     /** The tail of the owned-record write chain (reassigned by every queued write). */
     readonly recordWrite: Promise<void>;
+    recordPublicationErrors?(operationId: string, errors: readonly unknown[]): void;
+    recordProviderResult?(operationId: string, result: import("../agent-conversation-contracts.ts").AgentSessionPromptResult): void;
   };
 
   readonly turn: {

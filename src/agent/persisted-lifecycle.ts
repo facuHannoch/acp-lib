@@ -1,3 +1,4 @@
+import { MessagePersistenceError } from "../message-status.ts";
 import { DurableNativeMetering } from "../metering/native/durability.ts";
 import { workerTerminalFailure } from "../persistence/worker-terminal-reason.ts";
 import { writeConversationError } from "./error-record-writer.ts";
@@ -19,6 +20,7 @@ import {
 import type {
   AgentConversationOwnerLifecycle,
   OwnedPromptCommitResult,
+  OwnedRecordCommitResult,
   OwnedPromptCompleted,
   OwnedPromptFailed,
   OwnedPromptInput,
@@ -37,6 +39,7 @@ import { sanitizeConversationErrorMessage } from "../persistence/error-records.t
 import {
   updateConversationIdentity,
   persistConversationObservations,
+  publishCommittedObservations,
   persistObservationsInTransaction,
   captureRuntimeRecord,
   enqueueAuditObservation,
@@ -285,12 +288,13 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     if (status === "completed") for (const id of deliveredIds) pendingOutOfBandParts(this.agent).delete(id);
     this.deliveredMessages.delete(input.operationId);
     for (const [part, ref] of pending) this.outputMedia.set(part, ref);
+    this.trackAssistantCapture(records, persisted);
+    const publication = await publishCommittedObservations(this.agent, persisted);
     const commit: OwnedPromptCommitResult = Object.freeze({
+      publicationErrors: publication.publicationErrors,
       ...(providerAttachment ? { providerAttachment } : {}),
     });
     try {
-      this.trackAssistantCapture(records, persisted);
-      await this.agent.publishCommittedRecords(persisted);
       if (this.settings.auditLog) this.agent.audit?.notifyPending();
       await this.updateIdentity(Object.freeze(persisted));
       if (status === "completed" && input.identityDeliveryReceipt) {
@@ -305,7 +309,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     return commit;
   }
 
-  async promptFailed(input: OwnedPromptFailed): Promise<void> {
+  async promptFailed(input: OwnedPromptFailed): Promise<OwnedRecordCommitResult> {
     this.deliveredMessages.delete(input.operationId);
     const timestamp = new Date().toISOString();
     const ends = input.messageEnds ?? [];
@@ -326,13 +330,17 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
         ...(message.messageId ? { providerMessageId: message.messageId } : {}),
       }),
     }));
+    const publicationErrors: unknown[] = [];
     const parts = input.messages.map((message) => message.parts);
-    await this.updateIdentity(await this.persistMessagesWithParts(records, parts, true, async scope => {
+    const persisted = await this.persistMessagesWithParts(records, parts, true, async scope => {
       await scope.workerDelivery?.recordFailure(
         this.conversationId, input.operationId, input.messageIds, workerTerminalFailure(false, input.error),
       );
-    }));
+    }, publicationErrors);
+    try { await this.updateIdentity(persisted); }
+    catch (error) { throw new OwnedPromptPostCommitError({ publicationErrors }, error); }
     void this.agent.nativeHarness?.flushWorkerDelivery();
+    return { publicationErrors };
   }
 
   resolveAdapter(adapterId: string) {
@@ -367,13 +375,16 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     return await this.resolveParticipant();
   }
 
-  async record(record: NewConversationRecord, parts?: readonly ResolvedPart[]): Promise<void> {
+  async record(record: NewConversationRecord, parts?: readonly ResolvedPart[]): Promise<OwnedRecordCommitResult> {
+    const publicationErrors: unknown[] = [];
     const streamingSnapshot = record.kind === "message" && record.status === "in_progress";
     const persisted = parts
-      ? await this.persistMessagesWithParts([record], [parts], !streamingSnapshot)
-      : await this.persistObservations([record], !streamingSnapshot);
+      ? await this.persistMessagesWithParts([record], [parts], !streamingSnapshot, undefined, publicationErrors)
+      : await this.persistObservations([record], !streamingSnapshot, publicationErrors);
     this.trackAssistantCapture([record], persisted);
-    if (!streamingSnapshot) await this.updateIdentity(persisted);
+    try { if (!streamingSnapshot) await this.updateIdentity(persisted); }
+    catch (error) { throw new OwnedPromptPostCommitError({ publicationErrors }, error); }
+    return { publicationErrors };
   }
 
   /** The consumer's store when the Agent has one, otherwise the persistence backend's. */
@@ -405,6 +416,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     parts: readonly (readonly ResolvedPart[] | undefined)[],
     audit = true,
     terminal?: (scope: PersistenceScope) => Promise<void>,
+    publicationErrors?: unknown[],
   ): Promise<readonly ConversationRecord[]> {
     const persisted: ConversationRecord[] = [];
     const pending: Array<readonly [object, string]> = [];
@@ -415,9 +427,9 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     });
     for (const [part, ref] of pending) this.outputMedia.set(part, ref);
     this.trackAssistantCapture(records, persisted);
-    await this.agent.publishCommittedRecords(persisted);
+    const result = await publishCommittedObservations(this.agent, persisted);
     if (audit && this.settings.auditLog) this.agent.audit?.notifyPending();
-    return persisted;
+    return this.committedRecords(result, publicationErrors);
   }
 
   async meteringRecorded(record: OperationMeteringRecord): Promise<void> {
@@ -487,12 +499,15 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     return await this.persistObservations(records);
   }
 
-  private async persistObservations(
-    records: readonly NewConversationRecord[],
-    audit = true,
-    terminal?: (scope: PersistenceScope) => Promise<void>,
-  ): Promise<readonly ConversationRecord[]> {
-    return await persistConversationObservations(this.agent, this.settings, records, audit);
+  private committedRecords(result: import("./record-capture.ts").CommittedRecordsResult, errors?: unknown[]): readonly ConversationRecord[] {
+    if (errors) errors.push(...result.publicationErrors);
+    else if (result.publicationErrors.length) throw new MessagePersistenceError(result.publicationErrors.length === 1
+      ? result.publicationErrors[0] : new AggregateError(result.publicationErrors, "Record publication failed"));
+    return result.records;
+  }
+
+  private async persistObservations(records: readonly NewConversationRecord[], audit = true, errors?: unknown[]): Promise<readonly ConversationRecord[]> {
+    return this.committedRecords(await persistConversationObservations(this.agent, this.settings, records, audit), errors);
   }
 
   private async persistObservationsInTransaction(

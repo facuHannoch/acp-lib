@@ -3450,3 +3450,12 @@ message marked failed; they are not silently converted to text. Existing native/
 Canonical history captures the source independently of its transport: an automatic path may be
 captured as a copy but delivered as a link to a provider without copy support. Copy bytes are reused
 from admission; links still refer to the external source and do not promise immutable file contents.
+
+
+A failed assistant sent-marker write does not prevent later snapshots or final response content
+from being stored. User-prompt turns finish their durable content, metering, and attachment work
+before reporting publication failures through `MessagePersistenceError`. Its `result`, when
+available, describes the provider response; `executionError` preserves a separate execution or
+follow-up failure. History can therefore contain a completed response even though the prompt
+rejects. The failed event remains suppressed; later successfully marked snapshots may publish.
+This does not resend the prompt. Actual content-write failures retain existing failure handling.
