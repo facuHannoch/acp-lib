@@ -74,3 +74,27 @@ test("embedded copies name the copy, not a file path, and unknown link sizes sta
   expect(missing).toMatchObject({ mode: "link", uri: "file:///nonexistent/acp-lib-link.pdf" });
   expect(missing).not.toHaveProperty("size");
 });
+
+test("materialized sources preserve intent and do not reopen copies during provider selection", async () => {
+  const { materializeParts, preparePartsForProvider } = await import("../src/media/store.ts");
+  const { unlink, mkdir } = await import("node:fs/promises");
+  const root = await mkdtemp(join(tmpdir(), "prepared-media-"));
+  try {
+    const file = join(root, "image.png");
+    await writeFile(file, new Uint8Array([1, 2]));
+    const prepared = await materializeParts([{ kind: "image", path: file }], { cwd: root });
+    await unlink(file);
+    expect(preparePartsForProvider(prepared, caps)).toMatchObject([{ mode: "copy", data: new Uint8Array([1, 2]) }]);
+    expect(preparePartsForProvider(prepared, {})).toMatchObject([{ mode: "link", uri: `file://${file}` }]);
+    const strict = await materializeParts([{ kind: "image", data: new Uint8Array([1]), mode: "copy" }], { cwd: root });
+    expect(() => preparePartsForProvider(strict, {})).toThrow("does not support image copies");
+    const linked = await materializeParts([{ kind: "file", path: file, mode: "link" }], { cwd: root });
+    expect(preparePartsForProvider(linked, {})).toMatchObject([{ mode: "link" }]);
+    // A directory cannot be read as copy bytes, but its automatic link remains usable.
+    const directory = join(root, "directory");
+    await mkdir(directory);
+    const automatic = await materializeParts([{ kind: "file", path: directory }], { cwd: root });
+    expect(preparePartsForProvider(automatic, {})).toMatchObject([{ mode: "link" }]);
+    expect(() => preparePartsForProvider(automatic, caps)).toThrow();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

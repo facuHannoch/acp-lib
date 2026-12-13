@@ -3440,3 +3440,13 @@ user inputs marked queued, received, taken, or with unknown delivery status. Pro
 instruct the summarizer not to claim execution/completion or automatically replay these inputs.
 Canonical status/history is unchanged. Legacy records retain their previous interpretation;
 withdrawn/failed inputs remain excluded from continuation source construction.
+
+Agent-owned input media is materialized independently of provider capabilities at admission.
+Deferred ACP startup can therefore accept and record a first image/audio/file input before
+negotiation. Actual copy/link selection and capability validation use the provider that dispatches
+it, including after a queued switch. Unsupported explicit copies fail delivery and leave the admitted
+message marked failed; they are not silently converted to text. Existing native/PTY restrictions apply.
+
+Canonical history captures the source independently of its transport: an automatic path may be
+captured as a copy but delivered as a link to a provider without copy support. Copy bytes are reused
+from admission; links still refer to the external source and do not promise immutable file contents.

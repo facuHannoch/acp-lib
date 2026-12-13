@@ -1,5 +1,4 @@
 import { cancelledPromptResult } from "./steering/controller.ts";
-import { mediaCapabilitiesOf } from "./conversation-controller/capabilities.ts";
 import { NativeController } from "./native/controller.ts";
 import type { NativeInputPolicy } from "./native/mcp.ts";
 import { protocolMethod } from "./persistence/protocol-method.ts";
@@ -485,8 +484,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
         participantId: item.participantId, consumerMetadata: item.consumerMetadata,
         messageParts: item.messageParts, attachments: item.attachments,
         mediaContext: { cwd: this.controllerDefaults.cwd ?? process.cwd(),
-          ...(isDegradedController(controller) ? { degraded: true } : {
-            capabilities: mediaCapabilitiesOf(controller.conversationCapabilities.backend) }) },
+          ...(isDegradedController(controller) ? { degraded: true } : {}) },
       });
     });
     this.admissions.set(item.turnId, { promise, cancelled: false, item });

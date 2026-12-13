@@ -56,6 +56,15 @@ export type ResolvedMediaPart = {
 
 export type ResolvedPart = Exclude<MessagePart, MediaPart> | ResolvedMediaPart;
 
+/** Provider-independent source snapshot plus intent needed for later delivery selection. */
+export interface PreparedPart {
+  readonly part: ResolvedPart;
+  /** Only an automatic, below-threshold path copy may fall back to this link. */
+  readonly automaticCopyLink?: string;
+  /** An automatic path can still be linked when its bytes cannot be read. */
+  readonly copyReadError?: unknown;
+}
+
 /** SVG is XML text: it goes as a file, not as an image. */
 export function mediaKind(mimeType?: string): MediaKind {
   if (mimeType?.startsWith("image/") && mimeType !== "image/svg+xml") return "image";

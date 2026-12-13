@@ -44,10 +44,10 @@ import {
 
 import type { Agent } from "../agent.ts";
 import { deliverableParts, pendingOutOfBandParts } from "../media/pending.ts";
-import { resolveParts } from "../media/store.ts";
+import { materializeParts, preparePartsForProvider } from "../media/store.ts";
 import { attachmentParts } from "../media/acp.ts";
 import { contentParts, persistParts } from "../media/content.ts";
-import { isMediaPart, type ResolvedPart } from "../media/parts.ts";
+import { isMediaPart, type ResolvedPart, type PreparedPart } from "../media/parts.ts";
 import type { MediaStore } from "../media/store.ts";
 
 export class PersistedConversationLifecycle implements AgentConversationOwnerLifecycle {
@@ -74,7 +74,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     const result = await this.agent.persistence.messages.updateDeliveryStatus(this.conversationId, id, status);
     if (result === "missing" && this.capturedInputs.has(id)) throw new Error(`Missing captured input ${id}`);
   }
-  private readonly admitted = new Map<string, { resolved: readonly ResolvedPart[]; participant: ParticipantRef }>();
+  private readonly admitted = new Map<string, { prepared: readonly PreparedPart[]; participant: ParticipantRef }>();
   releaseInput(id: string): void { this.admitted.delete(id); this.capturedInputs.delete(id); }
   private readonly outputMedia = new WeakMap<object, string>();
   private readonly deliveredMessages = new Map<string, { ids: readonly string[]; throughSequence: number }>();
@@ -108,7 +108,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
   }
 
   async admitPrompt(input: OwnedPromptInput): Promise<void> {
-    // A combined prompt records each original message as it was sent, under the same operation.
+    // Admission captures each original input before scheduling or combination.
     const parts = input.parts ?? [{
       id: input.operationId,
       text: input.text,
@@ -117,17 +117,16 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
       ...(input.participantId ? { participantId: input.participantId } : {}),
       ...(input.consumerMetadata !== undefined ? { consumerMetadata: input.consumerMetadata } : {}),
     }];
-    const resolved = await Promise.all(parts.map((message) => resolveParts([
+    const prepared = await Promise.all(parts.map((message) => materializeParts([
       ...(message.messageParts ?? [{ kind: "text" as const, text: message.text }]),
       ...attachmentParts(message.attachments),
     ], {
       cwd: input.mediaContext?.cwd ?? process.cwd(),
-      capabilities: input.mediaContext?.capabilities,
       thresholds: this.agent.media.thresholds,
       owner: this.conversationId,
       store: this.mediaStore(),
     })));
-    if (input.mediaContext?.degraded && resolved.some((message) => message.some(isMediaPart))) {
+    if (input.mediaContext?.degraded && prepared.some(message => message.some(source => isMediaPart(source.part)))) {
       throw new Error("PTY mode does not support non-text parts");
     }
     const participants: ParticipantRef[] = [];
@@ -135,8 +134,8 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
     const participant = participants[0]!;
     const records: ConversationRecord[] = [];
     await this.agent.persistence.transaction(async (scope) => {
-      const contents = await Promise.all(resolved.map((message) =>
-        persistParts(message, this.conversationId, this.mediaStore(scope), this.settings.capture.media)));
+      const contents = await Promise.all(prepared.map((message) =>
+        persistParts(message.map(source => source.part), this.conversationId, this.mediaStore(scope), this.settings.capture.media)));
       const userRecords = parts.map((part, index): NewConversationRecord => ({
         recordId: `${part.id}:user`,
         agentSessionId: this.agent.id,
@@ -153,7 +152,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
       }));
       await this.persistObservationsInTransaction(scope, userRecords, true, records);
     });
-    for (const [index, part] of parts.entries()) this.admitted.set(part.id, { resolved: resolved[index]!, participant: participants[index]! });
+    for (const [index, part] of parts.entries()) this.admitted.set(part.id, { prepared: prepared[index]!, participant: participants[index]! });
     for (const record of records) if (record.kind === "message" && record.inputMessageId) this.capturedInputs.add(record.inputMessageId);
     await this.agent.publishCommittedRecords(records);
     if (this.settings.auditLog) this.agent.audit?.notifyPending();
@@ -165,7 +164,7 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
       attachments: input.attachments, participantId: input.participantId, consumerMetadata: input.consumerMetadata }];
     // Internal turns can enter directly without public prompt admission.
     for (const part of parts) if (!this.admitted.has(part.id)) await this.admitPrompt({ ...input, ...part, operationId: part.id, parts: undefined });
-    const resolved = parts.map(part => this.admitted.get(part.id)!.resolved);
+    const resolved = parts.map(part => preparePartsForProvider(this.admitted.get(part.id)!.prepared, input.mediaContext?.capabilities));
     const participants = parts.map(part => this.admitted.get(part.id)!.participant);
     const participant = participants[0]!;
     const identity = this.settings.role === "worker" ? {} : await this.agent.identity.load({

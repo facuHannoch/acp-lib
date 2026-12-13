@@ -10,6 +10,7 @@ import {
   type MessagePart,
   type MediaThresholds,
   type ResolvedPart,
+  type PreparedPart,
 } from "./parts.ts";
 
 export interface MediaInfo {
@@ -52,76 +53,83 @@ export interface ResolvePartsOptions {
   capabilities?: MediaCapabilities;
 }
 
-/**
- * Read each part's source and decide its mode. A `path` part with no `mode` goes as a link above its
- * kind's threshold, or when the agent cannot take a copy of its kind. An explicit copy the agent cannot
- * take is refused.
- */
-export async function resolveParts(
-  parts: readonly MessagePart[],
-  options: ResolvePartsOptions,
-): Promise<readonly ResolvedPart[]> {
+/** Compatibility entry point: materialize sources, then choose delivery for this provider. */
+export async function resolveParts(parts: readonly MessagePart[], options: ResolvePartsOptions): Promise<readonly ResolvedPart[]> {
+  return preparePartsForProvider(await materializeParts(parts, options), options.capabilities);
+}
+
+/** Read sources once, without interpreting absent provider capabilities as a rejection. */
+export async function materializeParts(
+  parts: readonly MessagePart[], options: Omit<ResolvePartsOptions, "capabilities">,
+): Promise<readonly PreparedPart[]> {
   for (const [kind, threshold] of Object.entries(options.thresholds ?? {})) {
     if (!["image", "audio", "file"].includes(kind) || !Number.isSafeInteger(threshold) || threshold < 0) {
       throw new Error(`invalid media threshold for ${kind}`);
     }
   }
-  const result: ResolvedPart[] = [];
+  const result: PreparedPart[] = [];
   for (const part of normalizeParts(parts)) {
-    if (!isMediaPart(part)) {
-      result.push(part);
-      continue;
-    }
+    if (!isMediaPart(part)) { result.push({ part }); continue; }
     if (part.ref) {
       const stored = await options.store?.get(part.ref);
       if (!stored) throw new Error(`media ref is missing or removed: ${part.ref}`);
-      if (!supportsCopy(part.kind, options.capabilities)) throw new Error(`agent does not support ${part.kind} copies`);
-      result.push({
-        kind: part.kind,
-        mode: "copy",
-        mimeType: part.mimeType ?? stored.info.mimeType,
-        name: part.name ?? stored.info.name,
-        size: stored.data.byteLength,
-        sha256: stored.info.sha256,
+      result.push({ part: {
+        kind: part.kind, mode: "copy", mimeType: part.mimeType ?? stored.info.mimeType,
+        name: part.name ?? stored.info.name, size: stored.data.byteLength, sha256: stored.info.sha256,
         data: new Uint8Array(stored.data),
-        // Another conversation's copy is stored again, so each conversation owns its copies.
         ...(stored.info.owner === options.owner ? { ref: stored.ref } : {}),
         ...(part.keep === undefined ? {} : { keep: part.keep }),
         ...(part.record === false ? { record: false as const } : {}),
-      });
+      } });
       continue;
     }
-    const path = part.path === undefined
-      ? undefined
+    const path = part.path === undefined ? undefined
       : resolve(options.cwd, part.path.startsWith("file:") ? fileURLToPath(part.path) : part.path);
     const mimeType = part.mimeType ?? ((path ? Bun.file(path).type : "") || "application/octet-stream");
     const kind = mimeType === "image/svg+xml" ? "file" : part.kind;
-    // A link is not opened by the library: a file it cannot read is the agent's to report.
-    const size = path
-      ? await stat(path).then((info) => info.size, (error) => {
-        if (part.mode === "link") return undefined;
-        throw error;
-      })
-      : part.data!.byteLength;
+    const size = path ? await stat(path).then(info => info.size, error => {
+      if (part.mode === "link") return undefined;
+      throw error;
+    }) : part.data!.byteLength;
     const threshold = options.thresholds?.[kind] ?? DEFAULT_MEDIA_THRESHOLDS[kind];
     let mode = part.mode ?? (path && size! > threshold ? "link" : "copy");
-    if (mode === "copy" && !supportsCopy(kind, options.capabilities)) {
-      if (part.mode === undefined && path) mode = "link";
-      else throw new Error(`agent does not support ${part.kind} copies`);
-    }
+    const uri = path ? pathToFileURL(path).href : undefined;
+    const automaticCopyLink = part.mode === undefined && path && mode === "copy" ? uri : undefined;
     if (mode === "link" && part.keep !== undefined) throw new Error("keep is only valid for copies");
     let data: Uint8Array | undefined;
-    if (mode === "copy") data = path ? new Uint8Array(await readFile(path)) : new Uint8Array(part.data!);
-    result.push({
-      kind,
-      mode,
-      mimeType,
-      name: part.name ?? (path ? basename(path) : undefined),
-      ...(data ? { size: data.byteLength } : size !== undefined ? { size } : {}),
-      ...(data ? { data, sha256: hashBytes(data) } : { uri: pathToFileURL(path!).href }),
+    let copyReadError: unknown;
+    if (mode === "copy") {
+      try { data = path ? new Uint8Array(await readFile(path)) : new Uint8Array(part.data!); }
+      catch (error) {
+        // Automatic paths retain their valid link alternative; explicit copies cannot.
+        if (!automaticCopyLink || part.keep !== undefined) throw error;
+        copyReadError = error;
+        mode = "link";
+      }
+    }
+    result.push({ part: {
+      kind, mode, mimeType, name: part.name ?? (path ? basename(path) : undefined),
+      ...(data ? { size: data.byteLength, data, sha256: hashBytes(data) } : {
+        ...(size === undefined ? {} : { size }), uri: uri!,
+      }),
       ...(part.record === false ? { record: false as const } : {}),
       ...(part.keep === undefined ? {} : { keep: part.keep }),
-    });
+    }, ...(automaticCopyLink ? { automaticCopyLink } : {}), ...(copyReadError ? { copyReadError } : {}) });
   }
   return result;
+}
+
+/** Pure delivery selection: uses the eventual provider, never reopens a source or writes media. */
+export function preparePartsForProvider(prepared: readonly PreparedPart[], capabilities?: MediaCapabilities): readonly ResolvedPart[] {
+  return prepared.map(({ part, automaticCopyLink, copyReadError }) => {
+    if (!isMediaPart(part)) return part;
+    if (automaticCopyLink && !supportsCopy(part.kind, capabilities)) {
+      if (part.keep !== undefined) throw new Error("keep is only valid for copies");
+      return { kind: part.kind, mode: "link" as const, mimeType: part.mimeType, name: part.name,
+        size: part.size, uri: automaticCopyLink, ...(part.record === false ? { record: false as const } : {}) };
+    }
+    if (copyReadError) throw copyReadError;
+    if (part.mode === "copy" && !supportsCopy(part.kind, capabilities)) throw new Error(`agent does not support ${part.kind} copies`);
+    return part;
+  });
 }
