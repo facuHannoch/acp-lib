@@ -231,3 +231,11 @@ Custom backends without a dedicated out-of-band cursor repository use a committe
 Assistant sent publication performs an indexed latest-snapshot status lookup in addition to insertion's carry-forward lookup. It only writes when establishing sent and never regresses acknowledgement state. Neither operation occurs per token/chunk. See the implementation log for unmeasured performance limits and the unrelated HTTPS test runtime failure.
 
 Follow-up receipt lifetime: resolved admission caches may be released at handle settlement, but later tracked receipt events still update the durable user row. Captured-id caches do not gate database status writes or completed-turn delivery evidence. Missing rows after failed admission/capture exclusion do not create placeholders. Scoped delivery mutations execute directly under their owning WriteRunner transaction; root methods serialize behind other transactions without nested transaction wrappers.
+
+## Approved publication retry policy (2026-12-13)
+
+When a sent-marker write fails with SQLITE_BUSY/SQLITE_LOCKED (including extended code variants), make one additional attempt after a 25 ms backoff: two attempts total. Successful first attempts and permanent/unknown errors have no backoff. Only the marker for the already committed message is retried; never execute a user prompt or generate assistant content again.
+
+Keep later publications behind this bounded retry to preserve event order. On exhaustion suppress that record's event, continue later records, and surface AssistantPublicationError (inside MessagePersistenceError.persistenceError) with recordId, attempts, and original cause. The time bound is 25 ms backoff plus storage-call time, not a deadline on a hung backend. One active backoff is owned by the existing serialized Agent publication chain; do not introduce another unbounded retry queue or persistent retry state.
+
+Agent shutdown cancels pending backoff, prevents a second attempt, and drains active publication work before closing the event bus/database. Already executing storage calls must finish; they are not forcibly interrupted. Recheck conversation existence/deletion before the retry. No automatic retry on restart, no opportunistic later retry after exhaustion, no automatic received/seen promotion, and no guarantee that a sent marker proves an event was observed.

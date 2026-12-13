@@ -3426,3 +3426,11 @@ User admission records intentionally do not carry a turn `operationId`. Conseque
 selected sequence window. Use chronological message history and `inputMessageId` for admission
 history. Consumers requiring durable input-to-turn grouping need an additional binding design;
 this feature does not supply that association or change insertion order to infer it.
+
+Assistant sent-marker publication retries once after 25 ms only for `SQLITE_BUSY`/`SQLITE_LOCKED`
+(including extended variants). Later events wait for that bounded attempt to preserve order.
+Permanent errors fail immediately. An exhausted record remains in history without a sent marker;
+other records continue publishing. `MessagePersistenceError.persistenceError` carries an
+`AssistantPublicationError` with `recordId`, `attempts`, original `cause`, and a shutdown `cancelled`
+flag. Multiple failures can be aggregated. Shutdown cancels retry delays and awaits active writes;
+no retry state is replayed after restart. The 25 ms is backoff, not a storage-operation deadline.

@@ -117,3 +117,64 @@ test("a failed batch marker does not suppress independent successful publication
     expect(await conversation.getAssistantMessageDeliveryStatus("two")).toEqual({ kind: "message" });
   } finally { await rig.clean(); }
 }, 30_000);
+
+for (const outcome of ["recover", "exhaust", "permanent"] as const) {
+  test(`sent-marker retry: ${outcome}, bounded attempts and ordered publication`, async () => {
+    const rig = await nativeRig();
+    try {
+      const agent = await rig.open(), conversation = await agent.conversations.create();
+      const records = [];
+      for (const id of ["retry-A", "retry-B"]) records.push(await agent.persistence.records.append({
+        recordId: id, agentSessionId: agent.id, agentConversationId: conversation.id, kind: "message", role: "assistant",
+        logicalMessageId: id, content: id, timestamp: new Date().toISOString(),
+      }));
+      const mark = agent.persistence.messages.markAssistantMessageSent.bind(agent.persistence.messages);
+      const attempts: string[] = [], emitted: string[] = [];
+      let count = 0;
+      agent.persistence.messages.markAssistantMessageSent = async (id, logicalId) => {
+        attempts.push(logicalId);
+        if (logicalId === "retry-A" && (++count === 1 || outcome !== "recover")) {
+          throw Object.assign(new Error("injected storage error"), { code: outcome === "permanent" ? "SQLITE_READONLY" : "SQLITE_BUSY" });
+        }
+        return mark(id, logicalId);
+      };
+      agent.events.subscribe(({ event }) => emitted.push(event.record.recordId));
+      const failure = await agent.publishCommittedRecords(records).then(() => undefined, error => error);
+      if (outcome === "recover") {
+        expect(failure).toBeUndefined();
+        expect(emitted).toEqual(["retry-A", "retry-B"]);
+      } else {
+        expect(emitted).toEqual(["retry-B"]);
+        expect(failure.persistenceError.recordId).toBe("retry-A");
+        expect(failure.persistenceError.attempts).toBe(outcome === "exhaust" ? 2 : 1);
+        expect(await conversation.getAssistantMessageDeliveryStatus("retry-A")).toEqual({ kind: "message" });
+      }
+      expect(attempts).toEqual(outcome === "permanent" ? ["retry-A", "retry-B"] : ["retry-A", "retry-A", "retry-B"]);
+    } finally { await rig.clean(); }
+  }, 30_000);
+}
+
+for (const action of ["shutdown", "delete"] as const) {
+  test(`sent-marker retry handles ${action} during backoff`, async () => {
+    const rig = await nativeRig();
+    try {
+      const agent = await rig.open(), conversation = await agent.conversations.create();
+      const record = await agent.persistence.records.append({ recordId: "pending-publication", agentSessionId: agent.id,
+        agentConversationId: conversation.id, kind: "message", role: "assistant", logicalMessageId: "pending-publication",
+        content: "saved", timestamp: new Date().toISOString() });
+      const failed = Promise.withResolvers<void>();
+      let attempts = 0;
+      agent.persistence.messages.markAssistantMessageSent = async () => {
+        attempts++; failed.resolve(); throw Object.assign(new Error("busy"), { code: "SQLITE_LOCKED" });
+      };
+      const publication = agent.publishCommittedRecords([record]).catch(error => error);
+      await failed.promise;
+      if (action === "shutdown") await agent.close();
+      else await agent.persistence.conversations.delete(conversation.id);
+      const error = await publication;
+      expect(attempts).toBe(1);
+      expect(error.persistenceError.recordId).toBe(record.recordId);
+      if (action === "shutdown") expect(error.persistenceError.cancelled).toBe(true);
+    } finally { await rig.clean(); }
+  }, 30_000);
+}

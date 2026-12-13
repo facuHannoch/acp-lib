@@ -814,3 +814,5 @@ export type { McpRuntimeHeaders, McpRuntimeHeadersProvider, NativeInputPolicy, N
 export { MessagePersistenceError } from "./message-status.ts";
 
 export type { AssistantDeliveryStatus, AssistantDeliveryState, AssistantAcknowledgementResult } from "./persistence/backend.ts";
+
+export { AssistantPublicationError } from "./agent/assistant-publication.ts";

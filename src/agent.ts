@@ -1,3 +1,4 @@
+import { markForPublication } from "./agent/assistant-publication.ts";
 import { MessagePersistenceError } from "./message-status.ts";
 import { channelSettingsLive, type NativeChannelSettings, type NativeChannelSettingsResult, type NativeRestartOptions, type NativeRestartPreview, type NativeRestartResult, type NativeToolSetting } from "./agent/native-operations.ts";
 import { createAgentReminderService, type ReminderService } from "./native/reminders/service.ts";
@@ -482,6 +483,7 @@ export class Agent {
    *
    * @internal
    */
+  private readonly publicationRetries = new AbortController();
   private publicationTail: Promise<void> = Promise.resolve();
   publishCommittedRecords(records: readonly ConversationRecord[]): Promise<void> {
     // Marker writes can queue behind unrelated commits. Preserve publication order
@@ -497,7 +499,13 @@ export class Agent {
       let published = record;
       if (record.kind === "message" && record.role === "assistant" && record.logicalMessageId) {
         try {
-          const deliveryStatus = await this.persistence.messages.markAssistantMessageSent(record.agentConversationId, record.logicalMessageId);
+          const deliveryStatus = await markForPublication(record.recordId, async attempt => {
+            if (attempt === 2) {
+              const conversation = await this.persistence.conversations.get(record.agentConversationId);
+              if (!conversation || conversation.deletedAt) throw new Error("Publication conversation was deleted");
+            }
+            return this.persistence.messages.markAssistantMessageSent(record.agentConversationId, record.logicalMessageId!);
+          }, this.publicationRetries.signal);
           published = Object.freeze({ ...record, deliveryStatus });
         } catch (error) { failures.push(error); continue; }
       }
@@ -603,6 +611,7 @@ export class Agent {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.publicationRetries.abort();
     this.nativeOperationsLifetime.abort(new Error("Agent is closed"));
     await this.nativeRestart;
     this.nativeHarness?.closeReminderSupervisors();
@@ -620,6 +629,7 @@ export class Agent {
       await this.orchestrator?.waitForCompletions();
       await this.acpWorkerDelivery?.flush();
       await this.nativeHarness?.stop();
+      await this.publicationTail;
       // Every authorized shutdown write has finished; nothing may be observed after this.
       this.eventBus.close();
       await this.recordAgentAuditObservation("agent_lifecycle", "closed");
@@ -627,6 +637,7 @@ export class Agent {
     } catch (error) {
       shutdownError = error;
     }
+    await this.publicationTail;
     const cleanupErrors: unknown[] = [];
     try {
       await this.audit?.close();
