@@ -3469,3 +3469,11 @@ configured logger as `internal_inference_post_commit_failed`, with inference IDs
 when applicable, and the cause. With the default no-op logger these diagnostics are silent. They do
 not fail or retry completed inference work. Execution and transaction failures retain normal retry
 handling. Closing after completion does not schedule shutdown recovery for that completed work.
+
+
+When a prompt rejects with `MessagePersistenceError` carrying a completed provider result,
+the rejection does not mark its user input failed. Existing delivery evidence remains queryable;
+a successful completion transaction preserves `delivered`, and a delayed receipt may advance it
+to `seen`. If completion persistence also failed, only the last saved status is guaranteed.
+The handle still rejects, and an additional settlement status-write failure retains the completed
+result and the original error. Other failures retain existing delivery-state rules.

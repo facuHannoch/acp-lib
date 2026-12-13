@@ -2094,7 +2094,10 @@ export class AgentConversation implements AgentClient, Bridgeable {
         reject: (error) => {
           if (settling) return;
           this.acceptedMessages.delete(id);
-          this.messageStatus.end(id, "failed");
+          const completed = error instanceof MessagePersistenceError && error.result?.status === "completed";
+          // Publication/follow-up failure does not undo successful provider delivery.
+          if (!completed) this.messageStatus.end(id, "failed");
+          if (completed) settledResult = error.result;
           settledError = error;
           settle(() => reject(error));
         },
