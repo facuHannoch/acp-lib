@@ -55,11 +55,20 @@ export interface DefaultInternalInferenceManagerConfig {
   readonly pollIntervalMs?: number;
   /**
    * Observe canonical records appended by a strategy's completion, after the transaction
-   * that wrote them commits. The Agent uses this to publish internal-inference artifacts
+   * that wrote them commits and the completion handles have been updated. Failure is
+   * diagnostic and cannot fail/retry the completed inference. The Agent uses this to publish artifacts
    * (such as conversation-checkpoint `native_action` records) through the same committed
    * record stream as every other Agent-owned record.
    */
   readonly onCommittedRecords?: (records: readonly ConversationRecord[]) => void | Promise<void>;
+  /** Diagnostics only: failures here cannot change an already committed inference outcome. */
+  readonly onPostCommitError?: (failure: {
+    readonly internalInferenceId: InternalInferenceId;
+    readonly rootInternalInferenceId: InternalInferenceId;
+    readonly stage: "publication" | "pruning" | "metering_cleanup";
+    readonly recordIds: readonly string[];
+    readonly error: unknown;
+  }) => void;
 }
 
 /** Agent-scoped durable scheduler. Purpose-specific artifact transactions remain strategies' responsibility. */
@@ -77,6 +86,7 @@ export class DefaultInternalInferenceManager implements InternalInferenceManager
     metering: InternalInferenceMeteringOperation | null;
     /** Set by `execute`; cleared there, or by `close` when it fences an execution that never ends. */
     heartbeat?: ReturnType<typeof setInterval>;
+    committed?: boolean;
   }>();
   private readonly fenced = new Set<InternalInferenceId>();
   private readonly pollIntervalMs: number;
@@ -160,7 +170,7 @@ export class DefaultInternalInferenceManager implements InternalInferenceManager
     if (this.closed) return;
     this.closed = true;
     if (this.timer) clearTimeout(this.timer);
-    for (const execution of this.active.values()) execution.abort.abort();
+    for (const execution of this.active.values()) if (!execution.committed) execution.abort.abort();
     const deadline = Date.now() + this.config.settings.shutdownGraceMs;
     while (this.active.size && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(25, Math.max(1, deadline - Date.now()))));
@@ -171,6 +181,7 @@ export class DefaultInternalInferenceManager implements InternalInferenceManager
       // its heartbeat must stop here: persistence closes after this and a later beat would fail.
       if (execution.heartbeat) clearInterval(execution.heartbeat);
       execution.metering?.settled();
+      if (execution.committed) continue;
       const canRetry = execution.attempt.attemptNumber < this.config.settings.retry.maxAttempts;
       await this.config.repository.fail({
         internalInferenceId: id,
@@ -242,6 +253,11 @@ export class DefaultInternalInferenceManager implements InternalInferenceManager
     let metering: InternalInferenceMeteringOperation | null = null;
     let meteringRecord: OperationMeteringRecord | null = null;
     let writes: import("../contracts.ts").ConversationWritePolicy | undefined;
+    let committed: {
+      attempt: InternalInferenceAttemptRecord;
+      chain: InternalInferenceChainRecord;
+      records: readonly ConversationRecord[];
+    };
     const heartbeat = setInterval(() => {
       if (this.fenced.has(attempt.internalInferenceId)) {
         clearInterval(heartbeat);
@@ -257,117 +273,142 @@ export class DefaultInternalInferenceManager implements InternalInferenceManager
     const active = this.active.get(attempt.internalInferenceId);
     if (active) active.heartbeat = heartbeat;
     try {
-      const strategy = this.registry.require(
-        attempt.purpose,
-        attempt.input.strategyId,
-        attempt.input.version,
-      );
-      this.publishProgress(attempt.internalInferenceId, "preparing_input");
-      if (attempt.agentConversationId && this.config.resolveConversationWrites) {
-        writes = await this.config.resolveConversationWrites(attempt.agentConversationId);
-      }
-      const payload = strategy.validatePayload(attempt.input.payload);
-      const prepared = await strategy.prepare({
-        attempt: snapshotOf(attempt),
-        persistence: this.config.persistence,
-        signal: abort.signal,
-      }, payload);
-      this.publishProgress(attempt.internalInferenceId, "starting_harness");
-      const result = await this.config.runtime.run({
-        internalInferenceId: attempt.internalInferenceId,
-        purpose: attempt.purpose,
-        agentSessionId: attempt.agentSessionId,
-        ...(attempt.agentConversationId ? { agentConversationId: attempt.agentConversationId } : {}),
-        adapterId: attempt.adapterId,
-        prompt: prepared.prompt,
-        ...(prepared.cwd ? { cwd: prepared.cwd } : {}),
-        ...(prepared.metadata ? { metadata: prepared.metadata } : {}),
-      }, abort.signal, {
-        operationChanged: (source) => {
-          if (source) this.operationSources.set(attempt.internalInferenceId, source);
-          else this.operationSources.delete(attempt.internalInferenceId);
-          this.publishProgress(attempt.internalInferenceId, "prompting");
-        },
-        stageChanged: (stage) => this.publishProgress(attempt.internalInferenceId, stage),
-        sessionStarted: async (session) => {
-          metering = await this.config.beginMetering?.(snapshotOf(attempt), session) ?? null;
+      try {
+        const strategy = this.registry.require(
+          attempt.purpose,
+          attempt.input.strategyId,
+          attempt.input.version,
+        );
+        this.publishProgress(attempt.internalInferenceId, "preparing_input");
+        if (attempt.agentConversationId && this.config.resolveConversationWrites) {
+          writes = await this.config.resolveConversationWrites(attempt.agentConversationId);
+        }
+        const payload = strategy.validatePayload(attempt.input.payload);
+        const prepared = await strategy.prepare({
+          attempt: snapshotOf(attempt),
+          persistence: this.config.persistence,
+          signal: abort.signal,
+        }, payload);
+        this.publishProgress(attempt.internalInferenceId, "starting_harness");
+        const result = await this.config.runtime.run({
+          internalInferenceId: attempt.internalInferenceId,
+          purpose: attempt.purpose,
+          agentSessionId: attempt.agentSessionId,
+          ...(attempt.agentConversationId ? { agentConversationId: attempt.agentConversationId } : {}),
+          adapterId: attempt.adapterId,
+          prompt: prepared.prompt,
+          ...(prepared.cwd ? { cwd: prepared.cwd } : {}),
+          ...(prepared.metadata ? { metadata: prepared.metadata } : {}),
+        }, abort.signal, {
+          operationChanged: (source) => {
+            if (source) this.operationSources.set(attempt.internalInferenceId, source);
+            else this.operationSources.delete(attempt.internalInferenceId);
+            this.publishProgress(attempt.internalInferenceId, "prompting");
+          },
+          stageChanged: (stage) => this.publishProgress(attempt.internalInferenceId, stage),
+          sessionStarted: async (session) => {
+            metering = await this.config.beginMetering?.(snapshotOf(attempt), session) ?? null;
+            const active = this.active.get(attempt.internalInferenceId);
+            if (active) active.metering = metering;
+          },
+        });
+        // Custom runtimes may omit the early lifecycle notification. They lose metering
+        // preflight, but their completed provider work must still be accounted for.
+        if (!metering && this.config.beginMetering) {
+          metering = await this.config.beginMetering(snapshotOf(attempt), {
+            internalSessionId: result.internalSessionId,
+            model: result.model,
+          });
           const active = this.active.get(attempt.internalInferenceId);
           if (active) active.metering = metering;
-        },
-      });
-      // Custom runtimes may omit the early lifecycle notification. They lose metering
-      // preflight, but their completed provider work must still be accounted for.
-      if (!metering && this.config.beginMetering) {
-        metering = await this.config.beginMetering(snapshotOf(attempt), {
-          internalSessionId: result.internalSessionId,
-          model: result.model,
-        });
-        const active = this.active.get(attempt.internalInferenceId);
-        if (active) active.metering = metering;
-      }
-      if (this.fenced.has(attempt.internalInferenceId)) return;
-      this.publishProgress(attempt.internalInferenceId, "persisting_result");
-      const openedMetering = metering as InternalInferenceMeteringOperation | null;
-      meteringRecord = openedMetering
-        ? await openedMetering.close({ outcome: "completed", result })
-        : null;
-      if (this.fenced.has(attempt.internalInferenceId)) return;
-      // Canonical records a strategy appends here are buffered and published only after
-      // the transaction commits; a rollback must leave them unobserved.
-      const appended: ConversationRecord[] = [];
-      const completed = await this.config.persistence.transaction(async (persistence) => {
-        const completion = await strategy.complete({
-          attempt: snapshotOf(attempt),
-          persistence,
-          onRecordAppended: (record) => appended.push(record),
-          ...(writes ? { appendRecord: (record) => writes!.appendRecord(persistence, record) } : {}),
-        }, result);
-        if (this.fenced.has(attempt.internalInferenceId)) {
-          throw new Error("internal inference was fenced during completion");
         }
-        if (meteringRecord && attempt.agentConversationId) {
-          await persistence.metering.commit({
-            agentConversationId: attempt.agentConversationId,
-            record: meteringRecord,
-            meteringRecords: writes?.meteringRecords ?? this.config.meteringRecords ?? "all",
+        if (this.fenced.has(attempt.internalInferenceId)) return;
+        this.publishProgress(attempt.internalInferenceId, "persisting_result");
+        const openedMetering = metering as InternalInferenceMeteringOperation | null;
+        meteringRecord = openedMetering
+          ? await openedMetering.close({ outcome: "completed", result })
+          : null;
+        if (this.fenced.has(attempt.internalInferenceId)) return;
+        // Canonical records a strategy appends here are buffered and published only after
+        // the transaction commits; a rollback must leave them unobserved.
+        const appended: ConversationRecord[] = [];
+        committed = await this.config.persistence.transaction(async (persistence) => {
+          const completion = await strategy.complete({
+            attempt: snapshotOf(attempt),
+            persistence,
+            onRecordAppended: (record) => appended.push(record),
+            ...(writes ? { appendRecord: (record) => writes!.appendRecord(persistence, record) } : {}),
+          }, result);
+          if (this.fenced.has(attempt.internalInferenceId)) {
+            throw new Error("internal inference was fenced during completion");
+          }
+          if (meteringRecord && attempt.agentConversationId) {
+            await persistence.metering.commit({
+              agentConversationId: attempt.agentConversationId,
+              record: meteringRecord,
+              meteringRecords: writes?.meteringRecords ?? this.config.meteringRecords ?? "all",
+            });
+          } else if (meteringRecord) {
+            await persistence.metering.commitAgent({
+              agentSessionId: attempt.agentSessionId,
+              record: meteringRecord,
+              meteringRecords: writes?.meteringRecords ?? this.config.meteringRecords ?? "all",
+            });
+          }
+          const completed = await persistence.internalInferences!.complete({
+            internalInferenceId: attempt.internalInferenceId,
+            workerId: this.workerId,
+            leaseToken,
+            completion,
+            ...(result.model ? { model: result.model } : {}),
+            internalSessionId: result.internalSessionId,
+            ...(meteringRecord
+              ? { meteringOperationId: meteringRecord.operationId }
+              : completion.meteringOperationId
+                ? { meteringOperationId: completion.meteringOperationId }
+                : {}),
           });
-        } else if (meteringRecord) {
-          await persistence.metering.commitAgent({
-            agentSessionId: attempt.agentSessionId,
-            record: meteringRecord,
-            meteringRecords: writes?.meteringRecords ?? this.config.meteringRecords ?? "all",
-          });
-        }
-        return await persistence.internalInferences!.complete({
-          internalInferenceId: attempt.internalInferenceId,
-          workerId: this.workerId,
-          leaseToken,
-          completion,
-          ...(result.model ? { model: result.model } : {}),
-          internalSessionId: result.internalSessionId,
-          ...(meteringRecord
-            ? { meteringOperationId: meteringRecord.operationId }
-            : completion.meteringOperationId
-              ? { meteringOperationId: completion.meteringOperationId }
-              : {}),
+          const chain = await persistence.internalInferences!.getChain(attempt.rootInternalInferenceId);
+          if (!chain) throw new Error("completed internal inference has no chain");
+          return { attempt: completed, chain, records: appended };
         });
-      });
-      if (appended.length > 0) await this.config.onCommittedRecords?.(appended);
-      this.publishAttempt(completed);
-      await this.refreshRun(attempt.rootInternalInferenceId);
-      await this.pruneTerminal();
-    } catch (error) {
-      if (this.fenced.has(attempt.internalInferenceId)) return;
-      const openedMetering = metering as InternalInferenceMeteringOperation | null;
-      if (openedMetering && !meteringRecord) {
-        const cancelled = abort.signal.aborted || error instanceof OperationStalledError;
-        meteringRecord = await openedMetering.close({ outcome: cancelled ? "cancelled" : "error", error })
-          .catch(() => null);
+      } catch (error) {
+        if (this.fenced.has(attempt.internalInferenceId)) return;
+        const openedMetering = metering as InternalInferenceMeteringOperation | null;
+        if (openedMetering && !meteringRecord) {
+          const cancelled = abort.signal.aborted || error instanceof OperationStalledError;
+          meteringRecord = await openedMetering.close({ outcome: cancelled ? "cancelled" : "error", error })
+            .catch(() => null);
+        }
+        if (this.closed && abort.signal.aborted) {
+          await this.recordShutdownInterruption(attempt, leaseToken, error, meteringRecord, writes?.meteringRecords);
+        } else {
+          await this.recordFailure(attempt, leaseToken, error, meteringRecord, writes?.meteringRecords);
+        }
+        return;
       }
-      if (this.closed && abort.signal.aborted) {
-        await this.recordShutdownInterruption(attempt, leaseToken, error, meteringRecord, writes?.meteringRecords);
-      } else {
-        await this.recordFailure(attempt, leaseToken, error, meteringRecord, writes?.meteringRecords);
+
+      // The transaction is authoritative. Settle both handles before observing its records.
+      const execution = this.active.get(attempt.internalInferenceId);
+      if (execution) execution.committed = true;
+      clearInterval(heartbeat);
+      this.ownRun(committed.chain, committed.attempt);
+      this.publishAttempt(committed.attempt);
+      // Restoration barriers protect the transaction, not subsequent event delivery.
+      const completedMetering = metering as InternalInferenceMeteringOperation | null;
+      metering = null;
+      if (execution) execution.metering = null;
+      try { completedMetering?.settled(); }
+      catch (error) { this.reportPostCommitError(committed.attempt, "metering_cleanup", [], error); }
+      try {
+        if (committed.records.length > 0) await this.config.onCommittedRecords?.(committed.records);
+      } catch (error) {
+        this.reportPostCommitError(committed.attempt, "publication", committed.records, error);
+      }
+      // close() can fence a slow observer and allow persistence to close while it finishes.
+      if (!this.fenced.has(attempt.internalInferenceId)) {
+        try { await this.pruneTerminal(); }
+        catch (error) { this.reportPostCommitError(committed.attempt, "pruning", [], error); }
       }
     } finally {
       this.operationSources.delete(attempt.internalInferenceId);
@@ -375,6 +416,25 @@ export class DefaultInternalInferenceManager implements InternalInferenceManager
       (metering as InternalInferenceMeteringOperation | null)?.settled();
       this.active.delete(attempt.internalInferenceId);
       this.wake();
+    }
+  }
+
+  private reportPostCommitError(
+    attempt: InternalInferenceAttemptRecord,
+    stage: "publication" | "pruning" | "metering_cleanup",
+    records: readonly ConversationRecord[],
+    error: unknown,
+  ): void {
+    try {
+      this.config.onPostCommitError?.({
+        internalInferenceId: attempt.internalInferenceId,
+        rootInternalInferenceId: attempt.rootInternalInferenceId,
+        stage,
+        recordIds: records.map(record => record.recordId),
+        error,
+      });
+    } catch {
+      // Diagnostics cannot become operation authority.
     }
   }
 

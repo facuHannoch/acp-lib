@@ -335,9 +335,21 @@ export class Agent {
           return await this.manager.beginInternalInferenceMetering(attempt, session);
         },
         onCommittedRecords: async (records) => {
-          await this.publishCommittedRecords(records);
-          // A record appended under a conversation's audit policy queued an audit entry in the same transaction.
-          this.audit?.notifyPending();
+          const errors: unknown[] = [];
+          try { await this.publishCommittedRecords(records); }
+          catch (error) { errors.push(error); }
+          // Audit intents committed with the artifacts even if event publication failed.
+          try { this.audit?.notifyPending(); }
+          catch (error) { errors.push(error); }
+          if (errors.length === 1) throw errors[0];
+          if (errors.length > 1) throw new AggregateError(errors, "Internal inference post-commit observation failed");
+        },
+        onPostCommitError: (failure) => {
+          logger.warn("internal_inference_post_commit_failed", {
+            ...failure,
+            error: failure.error instanceof Error ? failure.error.message : String(failure.error),
+            cause: failure.error,
+          });
         },
         resolveConversationWrites: (agentConversationId) => this.manager.writePolicyFor(agentConversationId),
         resolveAdapterId: async (requestedAdapterId, agentConversationId) => {

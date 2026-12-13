@@ -3459,3 +3459,13 @@ available, describes the provider response; `executionError` preserves a separat
 follow-up failure. History can therefore contain a completed response even though the prompt
 rejects. The failed event remains suppressed; later successfully marked snapshots may publish.
 This does not resend the prompt. Actual content-write failures retain existing failure handling.
+
+
+Internal-inference attempt/run `result` promises resolve when completion and its artifact commit.
+Both live snapshots are updated before the completed inference notification. Artifact events may
+arrive later or be suppressed if publication fails; read the saved artifact rather than treating
+`result` as an event-delivery acknowledgement. Publication and pruning failures are reported to the
+configured logger as `internal_inference_post_commit_failed`, with inference IDs, stage, record IDs
+when applicable, and the cause. With the default no-op logger these diagnostics are silent. They do
+not fail or retry completed inference work. Execution and transaction failures retain normal retry
+handling. Closing after completion does not schedule shutdown recovery for that completed work.

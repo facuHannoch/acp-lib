@@ -115,6 +115,7 @@ export interface InternalInferenceEvent {
 
 export interface InternalInference extends StatefulSubscribable<InternalInferenceSnapshot, InternalInferenceEvent> {
   readonly id: InternalInferenceId;
+  /** Resolves from durable completion; artifact event publication may still be pending or fail. */
   readonly result: Promise<InternalInferenceCompletion>;
   cancel(): Promise<void>;
 }
@@ -122,6 +123,7 @@ export interface InternalInference extends StatefulSubscribable<InternalInferenc
 export interface InternalInferenceRun extends StatefulSubscribable<InternalInferenceRunSnapshot, InternalInferenceEvent> {
   readonly rootId: InternalInferenceId;
   readonly activeAttempt: InternalInference;
+  /** Resolves from durable completion; artifact event publication may still be pending or fail. */
   readonly result: Promise<InternalInferenceCompletion>;
   cancel(): Promise<void>;
 }
