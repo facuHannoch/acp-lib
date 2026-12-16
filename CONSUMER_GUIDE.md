@@ -432,8 +432,8 @@ revision, so reconcile by the same logical identity a reload uses.
 `notification.deliverySequence` orders live events for one process but is not a durable
 cursor.
 
-Bootstrap without losing events: subscribe first, buffer, read history, then deduplicate by
-`recordId`:
+Bootstrap by combining history with live events: subscribe first, buffer, read history,
+then deduplicate by `recordId`:
 
 ```ts
 const pending: ConversationRecord[] = [];
@@ -444,9 +444,17 @@ const page = await agent.persistence.records.listRecent!(conversation.id, { limi
 let items = reconcileConversationTimeline([], [...page.records, ...pending]);
 ```
 
-After a restart or a missed window, catch up from SQLite with
-`records.list(conversation.id, { afterSequence: lastSeenSequence })`. Filters are fixed for
-the life of a subscription: omitting a list selects everything, an empty list selects
+After a restart, a missed window, or a publication error, reconcile from SQLite. A failed
+publication can suppress an earlier record while later records still emit, so the highest
+sequence observed on the live stream does not prove that earlier records were processed.
+Use `records.list(conversation.id, { afterSequence: lastReconciledSequence })` only when that
+watermark comes from a completed history scan, and consume every page before advancing it.
+If no verified watermark exists, scan from the beginning; a chat UI can instead reload its
+visible history window. Deduplicate overlapping history and live records by `recordId` and
+reconcile logical revisions. Re-read current message states as needed: delivery status updates
+mutate existing rows and do not appear as new records after an append-sequence watermark.
+
+Filters are fixed for the life of a subscription: omitting a list selects everything, an empty list selects
 nothing, and an unknown `recordKinds` value throws at subscribe time. Filtering never
 changes capture, audit, persistence, or another subscriber. A subscriber that throws is
 logged and ignored; it cannot fail the operation that produced the record.
@@ -2495,7 +2503,11 @@ is its own. Measured with the `test11-steerTurn` smoke test:
   Codex usage reporting rather than of steering (see the `s9` control in `test11-steerTurn`).
 - `status` and the stored message status follow what the provider reported: a turn the provider ended
   normally despite a late cancel is `completed`, and `endedBy` is absent.
-- Pending messages live in memory only. They are lost if the process stops, like queued prompts.
+- The local execution queue and its live handles are in memory and are not restored after the
+  process stops. Agent-owned inputs whose admission committed remain in history under the configured
+  capture policy, including queued or withdrawn inputs and their latest saved delivery status.
+  Those saved records are not automatically re-enqueued or resent. Native harness recovery follows
+  its own durable inbox/turn state; a consumer history row alone does not schedule execution.
 
 ## Adopt a session the provider already holds
 

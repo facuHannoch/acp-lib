@@ -179,3 +179,12 @@ Bumped @qlairoslabs/acp-client from 0.13.13e-alpha.1 to 0.13.14e-alpha.1, follow
 Validation: parsed package.json and verified the exact name/version; git diff --check passes. No source behavior or dependencies changed, so no additional behavioral test run was needed beyond the already recorded passing gates. The unrelated HTTPS EBADF failure remains unresolved. Testing gap: no registry publication or Hub smoke is performed here, and the older c branch has not been validated by this feature's tests.
 
 An attempted combined edit/commit/push command was rejected before execution by automatic approval review because pushing the private repository branch to origin lacked explicit destination authorization. The local edit/commit is completed separately; remote push remains pending user approval.
+
+
+## Consumer-guide reconciliation corrections (2026-12-16)
+
+After the feature was fast-forwarded into local c, corrected the guide's stale passages: local execution queues/handles are not restored, but captured Agent-owned admitted inputs remain in history without automatic resend; catch-up must use a completed-history-scan watermark rather than the highest observed live-event sequence, because publication suppression can leave earlier gaps. Clarified pagination, deduplication, visible-window refresh and in-place delivery updates not advancing append sequence. Removed the bootstrap claim that subscription alone prevents lost events.
+
+Self-review/validation: compared wording with ordered admission, status-row mutation and serialized publication suppression; checked exact replacements and git diff --check. An initial overly broad text assertion also matched the valid history-scan example in another section; narrowed the assertion to the corrected event-stream passage. Documentation only, so no behavioral tests were rerun. Prior merged-c gate passed typecheck, 193 tests and 35 snapshots. No runtime/dependency changes or newly observed regression. Remaining gaps: actual Hub/webapp smoke, core regression and the previously recorded unrelated HTTPS EBADF failure.
+
+User explicitly authorized update, commit and push. The first Git push failed because the default HTTPS credential helper was unavailable. Existing gh authentication was verified for facuHannoch; use its credential helper for this push without changing global Git configuration.
