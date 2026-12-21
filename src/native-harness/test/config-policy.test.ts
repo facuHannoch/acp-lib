@@ -14,7 +14,7 @@ import { Database } from "bun:sqlite";
 const base = { version: 1, system: "S", model: { protocol: "scripted", script: "script.json" } };
 const value = { ...base, defaultPolicy: "default", policies: {
   default: { fallback: "allow", tools: { edit: "ask", safe: "allow" } },
-  strict: { fallback: "deny", tools: { safe: "allow" } },
+  strict: { fallback: "deny", tools: { edit: "deny", safe: "allow" } },
   review: { fallback: "ask", tools: { safe: "allow" } },
 } };
 test("configuration validation identifies fields and upgrades only complete legacy shapes", () => {
@@ -318,4 +318,25 @@ test("format 3 item signatures upgrade to policy-aware identities without reacce
     expect(opened.value.acceptItem({ ...input, explicitPolicy: LEGACY_POLICY })).toMatchObject({ ok: false, error: { code: "item_conflict" } });
     expect(opened.value.snapshot()).toMatchObject({ ok: true, value: { session: { formatVersion: 6 } } }); opened.value.close();
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("workspace tools ignore fallback and combine resolved path decisions across policies", () => {
+  const main = { fallback: "allow", tools: { edit: "allow", shell: "allow" } };
+  const withPath = (outsideWorkspace: string) => validateManagedConfig({ ...base, defaultPolicy: "main", policies: {
+    main, explicit: { ...main, outsideWorkspace }, strict: { fallback: "deny", tools: {} },
+  } });
+  expect(() => withPath("permit")).toThrow();
+  const config = withPath("allow");
+  for (const tool of ["edit", "shell"]) {
+    expect(toolDecision(validateManagedConfig(base, true), [LEGACY_POLICY], tool)).toBe("ask");
+    expect(toolDecision(config, ["strict"], tool)).toBe("ask");
+  }
+  for (const tool of ["edit", "copy_attachment", "share_attachment"]) {
+    expect(toolDecision(config, ["main"], tool)).toBe("allow");
+    expect(toolDecision(config, ["main", "explicit"], tool, true)).toBe("ask");
+    expect(toolDecision(config, ["explicit"], tool, true)).toBe("allow");
+    expect(toolDecision(withPath("deny"), ["main", "explicit"], tool, true)).toBe("deny");
+  }
+  expect(toolDecision(withPath("deny"), ["explicit"], "shell", true)).toBe("allow");
+  expect(policyFingerprint(config, ["explicit"])).not.toEqual(policyFingerprint(withPath("deny"), ["explicit"]));
 });

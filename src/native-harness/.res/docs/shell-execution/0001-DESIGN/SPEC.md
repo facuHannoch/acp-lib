@@ -179,8 +179,9 @@ permission layer later. The initial policy applies to `shell` and `edit` as tool
 
 **Ask by default.** `shell` and `edit` default to `ask`, as in Claude Code and
 Codex. A policy allows or denies them by naming them. The policy `fallback`
-does not apply to them, so existing configs whose fallback is allow, including
-legacy configs, get the tools with approval rather than silently unrestricted.
+does not apply to them. Both allow and deny fallbacks, including legacy allow,
+offer them with approval. Only an explicit deny in `tools.shell` or `tools.edit`
+hides the corresponding tool. Only an explicit allow skips its default prompt.
 This mirrors the existing rule that MCP needs an explicit decision.
 `outsideWorkspace` is part of the policy fingerprint (`resolve.ts:30-37`).
 

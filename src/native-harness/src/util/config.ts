@@ -98,12 +98,14 @@ export function validateManagedConfig(input: unknown, legacy = false): ManagedCo
   for (const [policyName, rawPolicy] of Object.entries(policiesInput)) {
     name(policyName, "config.policies");
     const field = `config.policies.${policyName}`, policy = record(rawPolicy, field);
-    keys(policy, ["fallback", "tools", "mcp"], field);
+    keys(policy, ["fallback", "tools", "mcp", "outsideWorkspace"], field);
     const mcp = policy.mcp;
     if (mcp !== undefined && mcp !== "allow" && mcp !== "deny") return fail(`${field}.mcp`, "expected allow or deny");
     const toolInput = record(policy.tools, `${field}.tools`), tools: Record<string, ToolDecision> = Object.create(null);
     for (const [tool, rule] of Object.entries(toolInput)) { name(tool, `${field}.tools`); tools[tool] = decision(rule, `${field}.tools.${tool}`); }
-    policies[policyName] = { fallback: decision(policy.fallback, `${field}.fallback`), tools, ...(mcp === undefined ? {} : { mcp }) };
+    policies[policyName] = { fallback: decision(policy.fallback, `${field}.fallback`), tools,
+      ...(policy.outsideWorkspace === undefined ? {} : { outsideWorkspace: decision(policy.outsideWorkspace, `${field}.outsideWorkspace`) }),
+      ...(mcp === undefined ? {} : { mcp }) };
   }
   if (!Object.hasOwn(policies, defaultPolicy)) fail("config.defaultPolicy", `unknown policy ${defaultPolicy}`);
   if (raw.timelineTools !== undefined && typeof raw.timelineTools !== "boolean") fail("config.timelineTools", "expected a boolean");
