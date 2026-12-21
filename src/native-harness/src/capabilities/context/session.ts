@@ -6,7 +6,8 @@ import { LEGACY_INTAKE_LIMITS, MAX_INPUT_ENCODED_BYTES } from "../../contracts/i
 import { MAX_WORKER_APPROVAL_BYTES, MAX_WORKER_APPROVALS, type ReadWorkerApprovals, type WorkerApprovalView } from "../../contracts/worker-approvals.ts";
 import type { Message, ToolDefinition } from "../../contracts/loop.ts";
 import type { TimelineEntry } from "../../contracts/storage.ts";
-import { buildContext } from "./build.ts";
+import { MIN_BYTES_PER_TOKEN } from "../../contracts/context.ts";
+import { buildContext, renderContextEntry } from "./build.ts";
 import { composeSystemPrompt } from "./load-instructions.ts";
 
 export const CONTEXT_LIMITS: ContextLimits = {
@@ -75,6 +76,17 @@ export function createSessionContext(storage: InferenceStorageReads, sessionId: 
       const measure = sizeRequest(toolOffer.tools);
       const requiredBudget = measure(render());
       const failure = exceededContextBudget(requiredBudget);
+      if (failure?.limit === "input_tokens") {
+        // Open sized history to exactly the remaining tokens at the minimum
+        // ratio. Late tools and previous exchanges must not shrink this budget.
+        const budget = Math.floor(limits.maxReadBytes / MIN_BYTES_PER_TOKEN);
+        const fixed = measure([]).estimatedInputTokens;
+        for (const row of required) {
+          if (!row.itemId || !takenItemIds.includes(row.itemId)) continue;
+          const estimatedTokens = measure([renderContextEntry(row)]).estimatedInputTokens - fixed;
+          if (estimatedTokens > budget) return overflow({ limit: "input", itemId: row.itemId, estimatedTokens, budget });
+        }
+      }
       if (failure) return overflow(failure);
 
       // Use the tightest remaining resource when dividing optional history.

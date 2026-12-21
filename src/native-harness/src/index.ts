@@ -188,7 +188,7 @@ export function createSession(options: SessionOptions): PersistentSession {
     const policySnapshot = () => {
       const read = store.readInferencePolicies(turn.turnId, sessionLimits);
       if (!read.ok) throw new Error(read.error.message);
-      if ("code" in read.value) throw limitError(contextBudget ? { limit: "required_storage" } : undefined);
+      if ("code" in read.value) throw limitError({ limit: "required_storage" });
       return read.value;
     };
     /** The names offered by this turn's latest inference: what a call must match. */
@@ -314,7 +314,7 @@ export function createSession(options: SessionOptions): PersistentSession {
     }, async signal => {
       const built = await context.build(turn, offer, signal, workerApprovals, keepLatestWhole);
       signal?.throwIfAborted();
-      if (!built.ok) throw limitError(contextBudget ? built.detail : undefined);
+      if (!built.ok) throw limitError(built.detail);
       const { tools, fixedToolCount, messages, takenItemIds, privateApprovalContext, representedItemIds: itemIds } = built.value;
       phase(turn.turnId, "model");
       const binding = getModelAttempt(services.model);

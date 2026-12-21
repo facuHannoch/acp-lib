@@ -135,7 +135,7 @@ test("context limit ends the turn before reserving an attempt or marking input s
   expect(session.agent.send({ channelId: "a", participantId: "alice", text: "small" }).accepted).toBe(true);
   await ended;
   const snapshot = session.snapshot();
-  expect(snapshot.turns[0]?.state).toMatchObject({ status: "failed", reason: "context_limit" });
+  expect(snapshot.turns[0]?.state).toMatchObject({ status: "failed", reason: expect.stringContaining('context_limit:{"limit":"input_tokens"') });
   expect(snapshot.items[0]?.milestone).toBe("taken");
   expect(snapshot.modelCalls).toEqual([]);
   expect(calls).toBe(0);

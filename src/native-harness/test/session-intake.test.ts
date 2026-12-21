@@ -174,3 +174,25 @@ test("supplied storage without openLimits keeps legacy intake when derived histo
     expect(batches[1]!.context.messages[1]!.content).not.toContain("done");
   } finally { session.stop("done"); storage.close(); }
 });
+
+for (const configured of [false, true]) test(`one oversized input is consumed with token detail before any call (profile: ${configured})`, async () => {
+  const options = { systemPrompt: "test", config: configured ? config(24000) : undefined };
+  const limits = sessionOpenLimits(options);
+  const session = createSession({ ...options, configureTurn: () => ({
+    model: async () => answer, tools: [], executeTool: async () => "unused",
+  }) });
+  try {
+    session.start();
+    const ended = turnsEnd(session);
+    const text = "x".repeat(100 * 1024);
+    expect(session.agent.send({ ...input, itemId: "large", text }).accepted).toBe(true);
+    const last = (await ended.done).at(-1)!.event;
+    expect(last).toMatchObject({ type: "turn_ended", outcome: "failed", error: "context_limit",
+      contextFailure: { limit: "input", itemId: "large", budget: limits.maxReadBytes / 2 } });
+    if (last.type !== "turn_ended" || last.contextFailure?.limit !== "input") throw Error("missing detail");
+    expect(last.contextFailure.estimatedTokens).toBeGreaterThanOrEqual(text.length / 4);
+    expect(session.snapshot().items[0]).toMatchObject({ milestone: "taken", text });
+    expect(session.snapshot().modelCalls).toEqual([]);
+    expect(await ask(session, { ...input, text: "next" })).toBe("done");
+  } finally { session.stop("done"); }
+});

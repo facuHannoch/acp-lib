@@ -48,6 +48,6 @@ test("oversized required web exchange fails before the next provider request", a
   const { session, requests, failure } = await scenario(54_000);
   try {
     expect(failure).toBeDefined(); expect(requests).toHaveLength(1);
-    expect(session.snapshot().turns.find(turn => turn.channelId === "active")?.state).toMatchObject({ status: "failed", reason: "context_limit" });
+    expect(session.snapshot().turns.find(turn => turn.channelId === "active")?.state).toMatchObject({ status: "failed", reason: expect.stringContaining('context_limit:{"limit":"input_tokens"') });
   } finally { session.stop("test complete"); }
 });
