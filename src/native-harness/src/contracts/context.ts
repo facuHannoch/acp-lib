@@ -9,8 +9,10 @@ export interface ContextLimits {
   readonly maxInputBytes: number;
   readonly maxTakenTextBytes: number;
   readonly maxTakenItems: number;
-  /** History headroom derived at open from remaining tokens at 2 bytes/token. */
+  /** Optional history only. Zero disables history without restricting policy reads. */
   readonly maxReadBytes: number;
+  /** Full input budget × MIN_BYTES_PER_TOKEN before fixed overhead. */
+  readonly maxPolicyBytes: number;
   readonly maxReadRecords: number;
   readonly maxSharedCandidates: number;
   readonly contextTokens: number;
@@ -44,7 +46,7 @@ export interface InferenceRead {
 /** Read newly taken inputs outside the record, history byte and take bounds.
  * As in InferenceRead, other required rows consume record slots before optional
  * history, newest first. Other open-turn rows remain trimmable. Independently,
- * both reads require all policy names within maxReadRecords and maxReadBytes. */
+ * both reads require all policy names within maxReadRecords and maxPolicyBytes. */
 export interface InferenceStorageReads {
   readInferencePolicies(turnId: number, limits: ContextLimits): StorageResult<readonly string[] | { readonly code: "context_limit" }>;
   readInferenceContext(input: { channelId: string; turnId: number; limits: ContextLimits;

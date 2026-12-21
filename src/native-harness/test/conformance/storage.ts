@@ -45,7 +45,7 @@ export function storageConformance(name: string, location: () => SessionStorageA
   describe(`${name} storage conformance`, () => {
     const contextLimits: ContextLimits = {
       maxInputBytes: MAX_INPUT_ENCODED_BYTES, ...LEGACY_INTAKE_LIMITS,
-      maxReadBytes: 4096, maxReadRecords: 8, maxSharedCandidates: 5,
+      maxPolicyBytes: 26_624, maxReadBytes: 4096, maxReadRecords: 8, maxSharedCandidates: 5,
       contextTokens: 16384, outputReserveTokens: 2048, estimationMarginTokens: 1024,
     };
 

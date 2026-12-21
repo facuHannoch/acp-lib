@@ -344,7 +344,7 @@ test("inference sizes rows before point-reading bodies and uses bounded indexed 
   try {
     const read = ok(s.readInferenceContext({ channelId: "local", turnId, limits: {
       maxInputBytes: MAX_INPUT_ENCODED_BYTES, ...LEGACY_INTAKE_LIMITS,
-      maxReadBytes: 4096, maxReadRecords: 8, maxSharedCandidates: 8,
+      maxPolicyBytes: 26_624, maxReadBytes: 4096, maxReadRecords: 8, maxSharedCandidates: 8,
       contextTokens: 16384, outputReserveTokens: 2048, estimationMarginTokens: 1024,
     } }));
     if ("code" in read) throw new Error(read.code);

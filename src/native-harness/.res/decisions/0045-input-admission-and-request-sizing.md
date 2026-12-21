@@ -4,7 +4,7 @@ One 8 KiB bound currently controls admission, intake and required reads. A
 one-token-per-byte estimate wastes larger windows. Model-dependent admission
 would make durable delivery depend on the current opener. Instead, separate
 transport admission from request fitting as specified in
-[0003 revision 5](../docs/bounded-context/0003-AMENDMENT-input-and-sizing/SPEC.md).
+[0003 revision 6](../docs/bounded-context/0003-AMENDMENT-input-and-sizing/SPEC.md).
 
 - Amend 0026 and 0033. After checking retry identity, measure the UTF-8 bytes
   of JSON.stringify on stored text (mixed text joined with newlines). Above
@@ -19,6 +19,8 @@ transport admission from request fitting as specified in
   policy offer from the input budget. In bytes, intake = remaining tokens
   × 2 / 2 and history maxReadBytes = remaining tokens × 2. Take up to 16 in
   order, always at least one. Direct storage opens default to legacy intake.
+  Count only synchronous open tools. Archive wake uses legacy intake until recovery.
+  Bound policy evidence separately by the full input budget × 2 bytes/token.
 - Read taken inputs whole outside history caps. Retain other required rows
   and complete policy evidence. Keep the latest exchange whole for tools
   with `keepLatestWhole` (including web and MCP). Trim optional history first.

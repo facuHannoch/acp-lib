@@ -11,7 +11,7 @@ import { composeSystemPrompt } from "./load-instructions.ts";
 
 export const CONTEXT_LIMITS: ContextLimits = {
   maxInputBytes: SESSION_INPUT_MAX_BYTES, ...SESSION_INTAKE_LIMITS,
-  maxReadBytes: 256 * 1024, maxReadRecords: 64, maxSharedCandidates: 128,
+  maxPolicyBytes: 26_624, maxReadBytes: 256 * 1024, maxReadRecords: 64, maxSharedCandidates: 128,
   contextTokens: 16_384, outputReserveTokens: 2048, estimationMarginTokens: 1024,
 };
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");

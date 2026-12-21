@@ -151,3 +151,11 @@ half of the remaining budget that take never uses, and overflow behaves like
 any other required material. Exported archives project reminder wake with the
 legacy allowance, and executable recovery recomputes it. Entry points pass
 their static tools; custom callers get open-known tools only.
+
+## 2026-12-21 14:08 (UTC-3) · cod1 · M2 policy read contract
+
+- Decision 0045 records revision 6 and separate policy headroom. Added
+  required maxPolicyBytes and set its legacy value of 26,624 in all three
+  ContextLimits literals. No reader behavior changed in this commit.
+- Based on 48951ef4 including shell M1. Boundaries, input-sizing-contract
+  and model-context-budget passed (8 tests), as did typecheck and diff checks.
