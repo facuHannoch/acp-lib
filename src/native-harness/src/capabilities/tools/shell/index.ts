@@ -9,7 +9,7 @@ const foregroundMs = 120_000;
 export function shellDefinition(workspace: string): ShellResultToolDefinition {
   return {
     name: "shell", keepLatestWhole: true,
-    description: `Run a Bash command in the session workspace ${JSON.stringify(workspace)}. Relative cwd paths start there. Use shell to inspect files and run tests. The working directory is local to this call. Long output is saved for read_tool_result. Foreground timeout defaults to 120000 ms.`,
+    description: `Run a Bash command in the session workspace ${JSON.stringify(workspace)}. Relative cwd paths start there. Use shell to inspect files and run tests. The working directory is local to this call. Long output is saved for read_tool_result. Foreground timeout defaults to 120000 ms. Set background to true for a tracked job with no default timeout. Use shell_job for status, output or cancellation.`,
     parameters: { type: "object", properties: {
       command: { type: "string", minLength: 1 }, cwd: { type: "string", minLength: 1 },
       timeoutMs: { type: "integer", minimum: 1 }, background: { type: "boolean", default: false },
@@ -18,7 +18,7 @@ export function shellDefinition(workspace: string): ShellResultToolDefinition {
 }
 
 const pathText = (v: unknown): v is string => typeof v === "string" && !!v.trim() && !v.includes("\0") && v.isWellFormed();
-type Prepared = Required<ShellArgs>;
+type Prepared = ShellArgs & { cwd: string; background: boolean };
 /** Freeze the arguments before prompting. Validation never starts a process. */
 export function prepareShell(workspace: string, raw: string): { args: Prepared } | { code: string; detail: string } {
   const invalid = { code: "invalid_arguments", detail: "Provide a nonempty Bash command, optional cwd and positive integer timeoutMs." };
@@ -28,9 +28,8 @@ export function prepareShell(workspace: string, raw: string): { args: Prepared }
     || !pathText(args.command) || (args.cwd !== undefined && !pathText(args.cwd))
     || (args.background !== undefined && typeof args.background !== "boolean")
     || (args.timeoutMs !== undefined && (!Number.isSafeInteger(args.timeoutMs) || args.timeoutMs <= 0))) return invalid;
-  if (args.background) return { code: "tool_unavailable", detail: "Background jobs are unavailable. Use a foreground call." };
   return { args: { command: args.command, cwd: args.cwd === undefined ? workspace : resolve(workspace, args.cwd),
-    background: false, timeoutMs: args.timeoutMs ?? foregroundMs } };
+    background: !!args.background, timeoutMs: args.timeoutMs ?? (args.background ? undefined : foregroundMs) } };
 }
 
 function directory(path: string) {
