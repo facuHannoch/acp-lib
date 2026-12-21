@@ -169,7 +169,7 @@ export interface ReadToolResultArgs {
   /** Byte budget subject to the per-read limit. */
   length?: number;
   pattern?: string;
-  ignoreCase?: boolean;
+  ignore_case?: boolean;
 }
 
 /** Literal matches in file order. Resume at next_offset when more matches exist. */

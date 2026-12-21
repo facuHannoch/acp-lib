@@ -141,7 +141,7 @@ through a tool that needs no approval. This decision may be revisited.
 - **Reading it back.** `read_tool_result` routes by the producer marker: the
   harness store, or the host executor for host function results. It keeps the
   existing `offset` and `length` arguments and channel scoping.
-- **`pattern`.** An optional literal string, with optional `ignoreCase`. The
+- **`pattern`.** An optional literal string, with optional `ignore_case`. The
   read returns matching lines with their 1-based line numbers, up to the per-read
   size. `offset` is then a line number to resume from, and the result gives
   `next_offset` when more matches remain. Regular expressions are not supported.

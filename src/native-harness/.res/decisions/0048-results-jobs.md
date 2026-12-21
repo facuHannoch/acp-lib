@@ -19,7 +19,7 @@ durable expiring file under harness home. Disclose the path with shell access,
 which can bypass channel scoping. Offer the reader with shell or a catalog.
 Check session, channel and expiry before routing by recorded source. Expiry
 returns `result_expired` without changing the outcome. Literal pattern reads
-optionally ignore case and page by one-based line number instead of byte offset.
+optionally ignore case with `ignore_case` and page by one-based line number instead of byte offset.
 
 Persist identity, owner, turn, call, policies, command and directory before
 launch in format 11. Return the ID only after launch. Offer `shell_job` with
