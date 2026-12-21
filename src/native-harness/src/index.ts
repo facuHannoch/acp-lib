@@ -1,3 +1,5 @@
+import { sessionResources } from "./util/resources.ts";
+import { shellJobs, jobDefinition } from "./capabilities/tools/shell/jobs.ts";
 import { editDefinition, prepareEdit, workspaceProblem } from "./capabilities/tools/edit/index.ts";
 import { LEGACY_INTAKE_LIMITS } from "./contracts/input-limits.ts";
 import { prepareShell, runShell, shellDefinition, shellRefusal } from "./capabilities/tools/shell/index.ts";
@@ -137,6 +139,10 @@ export function createSession(options: SessionOptions): PersistentSession {
   const editor = store.cwd && options.execution && "read" in options.execution
     ? { cwd: store.cwd, runner: options.execution } : undefined;
   if (editor) localTools.push(editDefinition(editor.cwd));
+  const jobs = shell?.results.begin && store.workspaceRecords
+    ? shellJobs(store.workspaceRecords, shell.runner, shell.results, notice => agent.notifyExternal(notice)) : undefined;
+  if (jobs) localTools.push(jobDefinition);
+  const resources = sessionResources(options.resources, jobs?.resources);
   const sessionLimits = openLimits ? { ...openLimits }
     : { ...sessionOpenLimits({ ...options, config: owner.value,
     staticTools: [...options.staticTools ?? [], ...localTools] }, web), ...LEGACY_INTAKE_LIMITS };
@@ -202,7 +208,7 @@ export function createSession(options: SessionOptions): PersistentSession {
      * freezes it, so a retry of the request offers the same list. */
     const offer = (policies: readonly string[]): { tools: ToolDefinition[]; fixedToolCount?: number } => {
       const allowed = <T extends ToolDefinition>(tools: readonly T[]) => tools.filter(tool => toolDecision(config, policies, tool.name) !== "deny");
-      const builtins = allowed([...services.tools.filter(tool => customTool(tool) && tool.name !== "shell" && tool.name !== "edit"), ...localTools, notifyChannelDefinition, ...sessionReminderDefinitions, ...web,
+      const builtins = allowed([...services.tools.filter(tool => customTool(tool) && !["shell", "edit", "shell_job"].includes(tool.name)), ...localTools, notifyChannelDefinition, ...sessionReminderDefinitions, ...web,
         ...[...(options.mcpTools?.values() ?? [])].filter(tool => tool.available()).map(tool => tool.definition),
         ...((owner.value === undefined ? options.timelineTools : config.timelineTools) ? timelineDefinitions : [])]);
       const available = catalog?.offered() ?? { fixed: [], changeable: [] };
@@ -232,6 +238,7 @@ export function createSession(options: SessionOptions): PersistentSession {
         const edit = editCall && editor && offered.has(call.name)
           ? await prepareEdit(editor.runner, editor.cwd, call.arguments, limits.inlineBytes,
             outside => toolDecision(config, policySnapshot(), call.name, outside), port.signal) : undefined;
+        const jobCall = call.name === "shell_job";
         const shellCall = call.name === "shell";
         const prepared = shellCall && shell ? prepareShell(shell.cwd, call.arguments) : undefined;
         const retrieval = isTimelineTool(call.name), reminder = isReminderTool(call.name), webName = isWebTool(call.name);
@@ -246,7 +253,7 @@ export function createSession(options: SessionOptions): PersistentSession {
           decide: () => toolDecision(config, policies = policySnapshot(), call.name, edit?.outsideWorkspace),
           // Catalog tools and the reader must have been offered by this request,
           // still be available, and carry arguments their definition accepts.
-          ...(registration || reader || editCall || shellCall || retrieval || reminder || webName || mcpName ? { refuse: () => {
+          ...(registration || reader || editCall || jobCall || shellCall || retrieval || reminder || webName || mcpName ? { refuse: () => {
             if (!offered.has(call.name)) return { code: "tool_unavailable", detail: "it was not offered for this request" };
             if (editCall) {
               if (!editor || !edit) return { code: "tool_unavailable", detail: "No editor is bound" };
@@ -256,6 +263,9 @@ export function createSession(options: SessionOptions): PersistentSession {
                 return { code: "stale", detail: "Policy changed. Retry for approval." };
               return undefined;
             }
+            if (jobCall) return jobs ? undefined : { code: "tool_unavailable" };
+            if (prepared && "args" in prepared && prepared.args.background && !jobs)
+              return { code: "tool_unavailable", detail: "Background jobs are unavailable" };
             if (shellCall) return prepared && shell ? shellRefusal(shell.cwd, prepared)
               : { code: "tool_unavailable", detail: "No workspace is bound" };
             if (mcpName) {
@@ -281,6 +291,9 @@ export function createSession(options: SessionOptions): PersistentSession {
             return problem ? { code: "invalid_arguments", detail: problem } : undefined;
           } } : {}),
           execute: edit?.execute ? (_call, signal) => edit.execute!(signal ?? port.signal)
+          : jobCall && jobs ? () => jobs.control(turn.channelId, call.arguments)
+          : prepared && "args" in prepared && prepared.args.background && jobs ? (_call, signal) =>
+            jobs.launch({ channel: turn.channelId, turnId: turn.turnId, callId: call.id, policyNames: policies }, prepared.args, signal ?? port.signal)
           : prepared && "args" in prepared && shell ? (_call, signal) =>
             runShell(shell.runner, shell.results, prepared.args, { channel: turn.channelId, invocationId: id },
               limits.inlineBytes, signal ?? port.signal)
@@ -302,7 +315,7 @@ export function createSession(options: SessionOptions): PersistentSession {
             return runFunction({ executor, registration, limits, signal: signal ?? port.signal, defaultDeadlineMs: catalog!.defaultDeadlineMs,
               request: { invocationId: id, sessionId: identity.value.sessionId, channel: turn.channelId, turnId: String(turn.turnId),
                 tool: call.name, handler: registration.handler, policyNames: policies.filter(name => name !== "__legacy_allow"), arguments: JSON.parse(call.arguments) } });
-          } : reader ? (_call, signal) => readResult({ executor, results: options.results, view: read(), channel: turn.channelId, arguments: call.arguments, limits, signal: signal ?? port.signal })
+          } : reader ? (_call, signal) => readResult({ locateJobOutput: jobs?.locate, executor, results: options.results, view: read(), channel: turn.channelId, arguments: call.arguments, limits, signal: signal ?? port.signal })
             : call.name === "notify_channel" ? async () => {
               try { return JSON.stringify(executeNotice(JSON.parse(call.arguments), (channelId, text) =>
                 agent.notify({ channelId, text, fromChannelId: turn.channelId, sourceTurnId: turn.turnId }))); }
@@ -313,7 +326,7 @@ export function createSession(options: SessionOptions): PersistentSession {
               ...(edit.problem?.code === code ? edit.problem : {}) });
             append({ role: "tool", callId: call.id, content, outcome: { status: "skipped", code }, ...(webName ? { webNoDispatch: true as const } : {}) });
             // Built-in tools keep their event stream as it was: a skip is silent.
-            if (registration || reader || editCall || shellCall || retrieval || reminder || webName || mcpName) emit({ channel: turn.channelId, ...(recorded ? { revision: recorded.revision } : {}),
+            if (registration || reader || editCall || jobCall || shellCall || retrieval || reminder || webName || mcpName) emit({ channel: turn.channelId, ...(recorded ? { revision: recorded.revision } : {}),
               event: { type: "tool_call", turnId: String(turn.turnId), id: call.id, name: call.name, status: "skipped", output: content, invocationId: id } });
           },
           mark: () => {
@@ -382,7 +395,7 @@ export function createSession(options: SessionOptions): PersistentSession {
       }
     }, services.executeTool).finally(() => { phases.delete(turn.turnId); });
   };
-  const scheduler = createChannelScheduler(store, options.wrapTurn?.(run) ?? run, emit, lifecycle.publish, sessionLimits, options.imageInput === true);
+  const scheduler = createChannelScheduler(store, options.wrapTurn?.(run) ?? run, emit, lifecycle.publish, sessionLimits, options.imageInput === true, resources);
   agent = scheduler.agent;
   /** Status with each running turn's phase, which only this process knows. */
   const status = () => {
@@ -439,12 +452,14 @@ export function createSession(options: SessionOptions): PersistentSession {
     reminderWakeEvents.publish, scheduler.wakeCommittedChannel);
   const stop = (reason: string) => {
     stopped = true;
+    void resources?.stop("stop");
     reminderRuntime.stop();
     return scheduler.stop(reason);
   };
   changes.subscribe(() => reminderRuntime.refresh());
   function processStartup() { if (!startupProcessed) { startupProcessed = true; reminderRuntime.process(); } }
   return {
+    releaseResources: resources?.stop,
     serveWorkerApprovals(answerTool, read) { workerApprovals = { answerTool, read }; },
     ...(tools ? { tools } : {}),
     reminders: {
@@ -453,7 +468,7 @@ export function createSession(options: SessionOptions): PersistentSession {
       reminderWake: () => store.reminderWake(), change: change => reminderRuntime.change(change),
       executable: reminderExecutable, processStartup, releaseTimer: reminderRuntime.stop, subscribeWake: reminderWakeEvents.subscribe,
       conditionalStop(windowMs) {
-        if (status().execution === "working" || !scheduler.agent.idle() || (approvals.waiting?.().length ?? 0) > 0) return { stopped: false, reason: "busy" };
+        if (jobs?.busy() || status().execution === "working" || !scheduler.agent.idle() || (approvals.waiting?.().length ?? 0) > 0) return { stopped: false, reason: "busy" };
         const wake = store.reminderWake();
         if (!wake.ok) throw new Error(wake.error.message);
         if (wake.value.nextDueAt !== null && Date.parse(wake.value.nextDueAt) <= reminderClock.now() + windowMs)
@@ -465,7 +480,7 @@ export function createSession(options: SessionOptions): PersistentSession {
     agent, channels: scheduler.channels, approvals, operatorReads: store, readModelCalls: (after, limit) => store.readCalls(after, limit), turnPhase: id => phases.get(id),
     store: { snapshot: () => read().timeline, subscribe: listener => changes.subscribe(listener) },
     snapshot: read, status,
-    start() { processStartup(); scheduler.start(); reminderRuntime.start(); },
+    start() { processStartup(); jobs?.start(); scheduler.start(); reminderRuntime.start(); },
     suspend: scheduler.suspend, resume: scheduler.resume, stop,
     subscribe: events.subscribe, subscribeSession: lifecycle.subscribe,
   };

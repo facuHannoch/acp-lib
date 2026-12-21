@@ -1,3 +1,4 @@
+import { jobDefinition } from "./capabilities/tools/shell/jobs.ts";
 import { fileOperations } from "./runtime/execution/files.ts";
 import { editDefinition } from "./capabilities/tools/edit/index.ts";
 import { bashRunner } from "./runtime/execution/bash.ts";
@@ -184,7 +185,7 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
     } : undefined;
     let openLimits: ReturnType<typeof sessionOpenLimits> | undefined;
     const intake = (workspace?: string) => openLimits = sessionOpenLimits({
-      systemPrompt: config.system, config, catalog, staticTools: workspace ? [...BUILTINS, shellDefinition(workspace), editDefinition(workspace)] : BUILTINS,
+      systemPrompt: config.system, config, catalog, staticTools: workspace ? [...BUILTINS, shellDefinition(workspace), editDefinition(workspace), jobDefinition] : BUILTINS,
     }, openWebDefinitions(config, webEgress));
     const opened = adapter.open({ mode, cwd, intake, identity: { sessionId, compatibilityKey }, config, requiredScriptDigest: script?.modelDigest, checkExecution });
     if (!opened.ok) {
@@ -235,7 +236,7 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
         ...(config.limits?.unattendedTurns === undefined ? reminderDefinitions : guardedReminderDefinitions),
         ...(config.timelineTools ? timelineDefinitions : []), ...(catalog?.catalog ?? []),
         ...(webTools?.map(tool => tool.definition) ?? []), ...[...(mcp?.bindings.values() ?? [])].map(tool => tool.definition)];
-      if (storage.cwd) definitions.push(shellDefinition(storage.cwd), editDefinition(storage.cwd));
+      if (storage.cwd) definitions.push(shellDefinition(storage.cwd), editDefinition(storage.cwd), jobDefinition);
       if (storage.cwd || catalog || webTools?.length || mcp?.bindings.size) definitions.push(readToolResultDefinition);
       const inspection = project ? createInspection(config.system, definitions.map(({ name, description, parameters }) =>
         ({ name, description, parameters })), storage, paths ? "sqlite" : "memory",

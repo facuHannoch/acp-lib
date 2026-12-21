@@ -213,6 +213,7 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
    * stop first: a resume in it may already have handed a turn to an executor. */
   async function abandon(opened: OpenedSession, batch: boolean) {
     if (batch) { try { opened.session.stop("Open failed"); } catch { /* Storage may be the failure. */ } }
+    await opened.session.releaseResources?.("replacement");
     try { await opened.inspector?.stop(); } finally {
       try { await opened.stopMcp?.(); } finally { opened.close(); }
     }
@@ -536,12 +537,13 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
       if (p.ifIdle !== true || p.unlessDueWithinMs === null || !Number.isSafeInteger(windowMs) || windowMs < 0) bad("Invalid conditional stop");
       if (!session.reminders) throw new Fault("invalid_state", "Conditional stop is unavailable");
       const result = session.reminders.conditionalStop(windowMs);
-      if (result.stopped) await current.inspector?.stop();
+      if (result.stopped) { await session.releaseResources?.("stop"); await current.inspector?.stop(); }
       return result;
     }
     if (method === "session/stop") {
       keys(p, []);
       const status = session.stop("Stopped by the host");
+      await session.releaseResources?.("stop");
       try { await current.inspector?.stop(); } finally { await current.stopMcp?.(); }
       return { ...wireStatus(status, session.operatorReads ? readValue(session.operatorReads.readExecution()).value : session.snapshot()),
         ...inspectorStatus(current) };
@@ -629,7 +631,7 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
       opened?.session.reminders?.releaseTimer();
       if (opened) {
         // Without optional resources, storage ownership is released synchronously.
-        try { if (opened.inspector) await opened.inspector.stop(); } finally {
+        try { if (opened.session.releaseResources) await opened.session.releaseResources("replacement"); if (opened.inspector) await opened.inspector.stop(); } finally {
           try { if (opened.stopMcp) await opened.stopMcp(); } finally { opened.close(); }
         }
       }

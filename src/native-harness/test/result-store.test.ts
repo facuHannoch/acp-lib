@@ -82,7 +82,7 @@ test("without a host, shell offers the exempt reader and persisted output surviv
     const produced = await rig.run("a");
     resultId = produced.result_id;
     path = produced.path;
-    expect(rig.offers[0]).toEqual(["shell", "read_tool_result"]);
+    expect(rig.offers[0]).toEqual(["shell", "shell_job", "read_tool_result"]);
     expect(readToolResultDefinition.keepLatestWhole).toBe(true);
     expect(readFileSync(path, "utf8")).toBe(contents);
     rig.close();
