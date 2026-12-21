@@ -1,4 +1,4 @@
-import { isCompatibleModel } from "./contracts/config-permissions.ts";
+import { isCompatibleModel, type ManagedConfig } from "./contracts/config-permissions.ts";
 import { isWebTool } from "./capabilities/tools/web/definitions.ts";
 import { guardedReminderDefinitions, executeReminderTool, isReminderTool, reminderAction, reminderDefinitions } from "./capabilities/tools/reminders/index.ts";
 import { createReminderRuntime } from "./runtime/reminders.ts";
@@ -14,9 +14,9 @@ import type { EventSink, SessionEventSink } from "./contracts/events.ts";
 import type { SessionStorage } from "./contracts/storage.ts";
 import { createMemoryStorageAdapter } from "./state/storage/memory.ts";
 import type { ReadWorkerApprovals } from "./contracts/worker-approvals.ts";
-import { CONTEXT_LIMITS, createSessionContext } from "./capabilities/context/session.ts";
-import { sessionRequestSizing } from "./capabilities/model/chat-request.ts";
-import type { ContextLimitFailure } from "./contracts/context.ts";
+import { CONTEXT_LIMITS, createSessionContext, deriveContextLimits } from "./capabilities/context/session.ts";
+import { chatRequestSizer, sessionRequestSizing } from "./capabilities/model/chat-request.ts";
+import { MIN_BYTES_PER_TOKEN, type ContextLimitFailure, type ContextLimits } from "./contracts/context.ts";
 import { createChannelScheduler } from "./kernel/channels.ts";
 import { runTurn } from "./kernel/loop.ts";
 import { ModelCallError, runModelCall } from "./capabilities/model/runner.ts";
@@ -43,13 +43,53 @@ function fanout<T>() {
   };
 }
 
+type SessionOptions = Omit<PersistentSessionOptions, "storage"> & {
+  storage?: SessionStorage;
+  /** Additional definitions known before recovery. Never invoke configureTurn to discover them. */
+  staticTools?: readonly ToolDefinition[];
+  /** Limits already computed by the entry point for the supplied storage open. */
+  openLimits?: ContextLimits;
+};
+
+function sizingArguments(model?: ManagedConfig["model"]) {
+  const id = model && model.protocol !== "scripted" ? model.model : "scripted-fixture";
+  return [id, isCompatibleModel(model), model?.contextBudget ?? {
+    contextWindowTokens: CONTEXT_LIMITS.contextTokens, outputReserveTokens: CONTEXT_LIMITS.outputReserveTokens,
+    estimationMarginTokens: CONTEXT_LIMITS.estimationMarginTokens,
+  }] as const;
+}
+
+const customTool = (tool: ToolDefinition) => tool.name !== "notify_channel" && !isTimelineTool(tool.name)
+  && !isReminderTool(tool.name) && !isWebTool(tool.name) && !tool.name.startsWith("mcp__");
+const definition = ({ name, description, parameters }: ToolDefinition): ToolDefinition => ({ name, description, parameters });
+
+/** Bound the take before storage recovery. No credentials, discovery, turn
+ * callbacks or runtime availability checks participate in this calculation. */
+export function sessionOpenLimits(options: Pick<SessionOptions, "systemPrompt" | "config" | "staticTools" | "catalog" | "timelineTools">,
+  web: readonly ToolDefinition[] = []) {
+  const { config, catalog, staticTools = [] } = options;
+  const tools = [...staticTools.filter(customTool),
+    notifyChannelDefinition, ...(config?.limits?.unattendedTurns === undefined ? reminderDefinitions : guardedReminderDefinitions),
+    ...web, ...((config ? config.timelineTools : options.timelineTools) ? timelineDefinitions : []),
+    ...(catalog?.catalog.map(definition) ?? []), ...(catalog || web.length ? [readToolResultDefinition] : [])];
+  function* offers() {
+    if (!config) yield tools;
+    else for (const policy of Object.keys(config.policies))
+      yield tools.filter(tool => toolDecision(config, [policy], tool.name) !== "deny");
+  }
+  return deriveContextLimits(options.systemPrompt, offers(), chatRequestSizer(...sizingArguments(config?.model), undefined, MIN_BYTES_PER_TOKEN));
+}
+
 /** Assemble execution over storage without starting listeners, reading input,
  * requiring keys or running anything: call `start` (or `resume`) to execute.
  * Without `storage` the session lives in memory and ends with the process. */
-export function createSession(options: Omit<PersistentSessionOptions, "storage"> & { storage?: SessionStorage }): PersistentSession {
+export function createSession(options: SessionOptions): PersistentSession {
   let storage = options.storage;
+  let openLimits = options.openLimits;
+  const web = options.webTools?.map(tool => tool.definition) ?? [];
   if (!storage) {
-    const opened = createMemoryStorageAdapter().open({ mode: "create", identity: { sessionId: "memory", compatibilityKey: "" }, config: options.config });
+    openLimits = sessionOpenLimits(options, web);
+    const opened = createMemoryStorageAdapter().open({ mode: "create", intake: openLimits, identity: { sessionId: "memory", compatibilityKey: "" }, config: options.config });
     if (!opened.ok) throw new Error(opened.error.message);
     storage = opened.value;
   }
@@ -75,16 +115,13 @@ export function createSession(options: Omit<PersistentSessionOptions, "storage">
   if (!identity.ok) throw new Error(identity.error.message);
   const modelConfig = owner.value?.model;
   const contextBudget = modelConfig?.contextBudget;
-  const modelId = modelConfig && modelConfig.protocol !== "scripted" ? modelConfig.model : "scripted-fixture";
-  const sizing = sessionRequestSizing(modelId, isCompatibleModel(modelConfig), contextBudget ?? {
-    contextWindowTokens: CONTEXT_LIMITS.contextTokens, outputReserveTokens: CONTEXT_LIMITS.outputReserveTokens,
-    estimationMarginTokens: CONTEXT_LIMITS.estimationMarginTokens,
-  }, id => {
+  const sessionLimits = openLimits ? { ...openLimits } : sessionOpenLimits({ ...options, config: owner.value }, web);
+  const sizing = sessionRequestSizing(...sizingArguments(modelConfig), id => {
     const attachment = store.readManagedAttachment?.(id);
     return attachment?.ok ? attachment.value?.metadata : undefined;
   });
   let workerApprovals: { answerTool: string; read: ReadWorkerApprovals } | undefined;
-  const context = createSessionContext(store, identity.value.sessionId, options.systemPrompt, CONTEXT_LIMITS, options.captureContext, sizing.sizeRequest);
+  const context = createSessionContext(store, identity.value.sessionId, options.systemPrompt, sessionLimits, options.captureContext, sizing.sizeRequest);
   const limitError = (detail?: ContextLimitFailure) => Object.assign(new Error("Required inference material exceeds the context budget"),
     { outcome: detail ? `context_limit:${JSON.stringify(detail)}` : "context_limit" });
   const position = (channel: string, seq: string) => messagePosition(identity.value.sessionId, channel, Number(seq));
@@ -103,7 +140,7 @@ export function createSession(options: Omit<PersistentSessionOptions, "storage">
       object && typeof object === "object" && !Array.isArray(object)
         ? Object.fromEntries(Object.keys(object).sort().map(key => [key, object[key]])) : object);
     store.bindMcpCatalog?.(canonical([options.config.mcpServers,
-      [...(options.mcpTools?.values() ?? [])].map(tool => tool.definition).sort((a, b) => a.name.localeCompare(b.name))]));
+      [...(options.mcpTools?.values() ?? [])].map(tool => definition(tool.definition)).sort((a, b) => a.name.localeCompare(b.name))]));
   }
   // ---- Tools, decision 0021. The catalog's definitions come from the open;
   // the revoked set mirrors storage; the executor belongs to the connection.
@@ -124,8 +161,12 @@ export function createSession(options: Omit<PersistentSessionOptions, "storage">
   let agent: SessionAgent;
   const run: TurnExecutor = (turn, port) => {
     const services = options.configureTurn(turn, notice => agent.notify({ ...notice, fromChannelId: turn.channelId, sourceTurnId: turn.turnId }));
+    // Continuation depends on the prior exchange even if a tool disconnected
+    // or policy changed after its call. Use definitions before availability filtering.
+    const keepLatestWhole = [...services.tools, ...web, ...[...(options.mcpTools?.values() ?? [])].map(tool => tool.definition),
+      ...(catalog?.entries ?? []), readToolResultDefinition].filter(tool => tool.keepLatestWhole).map(tool => tool.name);
     const policySnapshot = () => {
-      const read = store.readInferencePolicies(turn.turnId, CONTEXT_LIMITS);
+      const read = store.readInferencePolicies(turn.turnId, sessionLimits);
       if (!read.ok) throw new Error(read.error.message);
       if ("code" in read.value) throw limitError(contextBudget ? { limit: "required_storage" } : undefined);
       return read.value;
@@ -137,8 +178,7 @@ export function createSession(options: Omit<PersistentSessionOptions, "storage">
      * freezes it, so a retry of the request offers the same list. */
     const offer = (policies: readonly string[]): { tools: ToolDefinition[]; fixedToolCount?: number } => {
       const allowed = <T extends ToolDefinition>(tools: readonly T[]) => tools.filter(tool => toolDecision(config, policies, tool.name) !== "deny");
-      const definition = ({ name, description, parameters }: ToolDefinition): ToolDefinition => ({ name, description, parameters });
-      const builtins = allowed([...services.tools.filter(tool => tool.name !== "notify_channel" && !isTimelineTool(tool.name) && !isReminderTool(tool.name) && !isWebTool(tool.name) && !tool.name.startsWith("mcp__")), notifyChannelDefinition, ...sessionReminderDefinitions, ...(options.webTools ?? []).map(value => value.definition),
+      const builtins = allowed([...services.tools.filter(customTool), notifyChannelDefinition, ...sessionReminderDefinitions, ...web,
         ...[...(options.mcpTools?.values() ?? [])].filter(tool => tool.available()).map(tool => tool.definition),
         ...((owner.value === undefined ? options.timelineTools : config.timelineTools) ? timelineDefinitions : [])]);
       if (!catalog) { offered = new Set(builtins.map(tool => tool.name)); return { tools: [...builtins] }; }
@@ -245,7 +285,7 @@ export function createSession(options: Omit<PersistentSessionOptions, "storage">
             ...(event.type === "message_completed" && recorded ? { messageId: String(recorded.seq) } : {}) } });
       },
     }, async signal => {
-      const built = await context.build(turn, offer, signal, workerApprovals);
+      const built = await context.build(turn, offer, signal, workerApprovals, keepLatestWhole);
       signal?.throwIfAborted();
       if (!built.ok) throw limitError(contextBudget ? built.detail : undefined);
       const { tools, fixedToolCount, messages, takenItemIds, privateApprovalContext, representedItemIds: itemIds } = built.value;
@@ -287,7 +327,7 @@ export function createSession(options: Omit<PersistentSessionOptions, "storage">
       }
     }, services.executeTool).finally(() => { phases.delete(turn.turnId); });
   };
-  const scheduler = createChannelScheduler(store, options.wrapTurn?.(run) ?? run, emit, lifecycle.publish, CONTEXT_LIMITS, options.imageInput === true);
+  const scheduler = createChannelScheduler(store, options.wrapTurn?.(run) ?? run, emit, lifecycle.publish, sessionLimits, options.imageInput === true);
   agent = scheduler.agent;
   /** Status with each running turn's phase, which only this process knows. */
   const status = () => {

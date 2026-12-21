@@ -1,13 +1,13 @@
 import { resolveServiceEgress } from "../../capabilities/tools/web/service-egress.ts";
 import { openMcpRegistry } from "../../capabilities/tools/mcp/registry.ts";
-import { createWebRegistry, directWebFetch, webUnavailable } from "../../capabilities/tools/web/registry.ts";
+import { createWebRegistry, directWebFetch, openWebDefinitions, webUnavailable } from "../../capabilities/tools/web/registry.ts";
 import { exaServiceTransport } from "../../capabilities/tools/web/exa-transport.ts";
 import { compatibleInferenceKey } from "../../runtime/config/inference-key.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { createSession } from "../../index.ts";
+import { createSession, sessionOpenLimits } from "../../index.ts";
 import type { Model } from "../../contracts/loop.ts";
 import type { PersistentSession, TurnServices } from "../../contracts/session.ts";
 import { openRouter } from "../../capabilities/model/openrouter.ts";
@@ -121,7 +121,9 @@ export async function openDevelopment(options: DevelopmentOptions) {
     return result.value;
   };
   let webTools = creating ? makeWebTools() : undefined;
-  const opened = adapter.open({ mode: options.database && !options.create ? "open" : "create",
+  const openLimits = sessionOpenLimits({ systemPrompt, config: managedConfig, staticTools: tools },
+    openWebDefinitions(managedConfig ?? {}, webEgress));
+  const opened = adapter.open({ intake: openLimits, mode: options.database && !options.create ? "open" : "create",
     cwd: options.cwd, identity: { sessionId, compatibilityKey }, config: managedConfig, requiredScriptDigest: script?.modelDigest });
   if (!opened.ok) { if (tempMedia) rmSync(tempMedia, { recursive: true, force: true }); throw new Error(`Cannot open session storage (${opened.error.code}): ${opened.error.message}`); }
   const storage = opened.value;
@@ -147,7 +149,7 @@ export async function openDevelopment(options: DevelopmentOptions) {
       turnId => session.tools?.invocations(turnId) ?? [], webUnavailable(managedConfig ?? {}, webEgress));
     const captureScript = (options.environment ?? process.env).HARNESS_CAPTURE_SCRIPT_REQUESTS === "1";
     session = createSession({
-      systemPrompt, storage, config: managedConfig, imageInput, webTools, mcpTools: mcp?.bindings, captureContext: (!script || captureScript) ? inspection.capture : undefined,
+      systemPrompt, storage, openLimits, config: managedConfig, imageInput, webTools, mcpTools: mcp?.bindings, captureContext: (!script || captureScript) ? inspection.capture : undefined,
       observeModelCall: inspection.modelCall,
       configureTurn(turn) {
         const model = observeModel(inspection, turn.channelId, onRequest => {

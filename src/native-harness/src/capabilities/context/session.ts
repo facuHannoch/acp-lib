@@ -1,4 +1,4 @@
-import { LEGACY_POLICY_BYTES, LEGACY_WINDOW } from "../../util/intake.ts";
+import { intakeLimits, LEGACY_POLICY_BYTES, LEGACY_WINDOW } from "../../util/intake.ts";
 import { isTimelineTool } from "../../util/timeline-tool-names.ts";
 import type { ContextLimits, InferenceContext, InferenceStorageReads, ContextBuildResult, ContextBudgetMeasurement, ContextCapture, ContextTurnOutcome, ContextRequestSizer, ContextLimitFailure } from "../../contracts/context.ts";
 import { exceededContextBudget } from "../../util/context-budget.ts";
@@ -14,6 +14,20 @@ export const CONTEXT_LIMITS: ContextLimits = {
   maxPolicyBytes: LEGACY_POLICY_BYTES, maxReadBytes: LEGACY_POLICY_BYTES, maxReadRecords: 64, maxSharedCandidates: 128,
   ...LEGACY_WINDOW,
 };
+/** A multi-policy turn can only narrow an individual policy's offer. Charge
+ * the largest single offer with the composed instructions at minimum ratio. */
+export function deriveContextLimits(system: string, offers: Iterable<readonly ToolDefinition[]>, minimumSizer: ContextRequestSizer): ContextLimits {
+  const messages = [{ role: "system" as const, content: composeSystemPrompt(system) }];
+  let largest: ContextBudgetMeasurement | undefined;
+  for (const offer of offers) {
+    const measured = minimumSizer(offer)(messages);
+    if (!largest || measured.estimatedInputTokens > largest.estimatedInputTokens) largest = measured;
+  }
+  if (!largest) throw new Error("Missing policy offer");
+  return { ...CONTEXT_LIMITS, contextTokens: largest.contextWindowTokens, outputReserveTokens: largest.outputReserveTokens,
+    estimationMarginTokens: largest.estimationMarginTokens, ...intakeLimits(largest.inputBudgetTokens, largest.estimatedInputTokens) };
+}
+
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 const order = (a: TimelineEntry, b: TimelineEntry) => a.seq - b.seq;
 
@@ -27,10 +41,11 @@ export function createSessionContext(storage: InferenceStorageReads, sessionId: 
   const instructions = composeSystemPrompt(systemPrompt);
   return {
     async build(turn: { channelId: string; turnId: number }, offerTools: (policies: readonly string[]) => Offer,
-      signal?: AbortSignal, approvals?: { answerTool: string; read: ReadWorkerApprovals }): Promise<Exclude<ContextBuildResult, { ok: true }> | { ok: true; value: InferenceContext; budget: ContextBudgetMeasurement }> {
+      signal?: AbortSignal, approvals?: { answerTool: string; read: ReadWorkerApprovals },
+      keepLatestWhole?: readonly string[]): Promise<Exclude<ContextBuildResult, { ok: true }> | { ok: true; value: InferenceContext; budget: ContextBudgetMeasurement }> {
       const overflow = (detail?: ContextLimitFailure) => ({ ok: false, code: "context_limit",
         message: "Required inference material exceeds the context budget", ...(detail ? { detail } : {}) } as const);
-      const read = storage.readInferenceContext({ ...turn, limits });
+      const read = storage.readInferenceContext({ ...turn, limits, keepLatestWhole });
       if (!read.ok) throw new Error(read.error.message);
       if ("code" in read.value) return overflow({ limit: "required_storage" });
       const { required, optionalTurn, localHistory, sharedHistory, unfinished, policyNames, takenItemIds } = read.value;

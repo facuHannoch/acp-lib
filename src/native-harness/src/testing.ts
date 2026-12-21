@@ -10,7 +10,7 @@ import { resolveServiceEgress } from "./capabilities/tools/web/service-egress.ts
 import { isCompatibleModel } from "./contracts/config-permissions.ts";
 import { validateMcpRuntimeHeaders } from "./util/mcp-config.ts";
 import { openMcpRegistry } from "./capabilities/tools/mcp/registry.ts";
-import { createWebRegistry, directWebFetch, webUnavailable } from "./capabilities/tools/web/registry.ts";
+import { createWebRegistry, directWebFetch, openWebDefinitions, webUnavailable } from "./capabilities/tools/web/registry.ts";
 import { exaServiceTransport } from "./capabilities/tools/web/exa-transport.ts";
 import { webDefinitions } from "./capabilities/tools/web/definitions.ts";
 import { compatibleInferenceKey } from "./runtime/config/inference-key.ts";
@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync, mkdirSync, existsSync, rmdirSync, appendFileSync } from "node:fs";
-import { createSession } from "./index.ts";
+import { createSession, sessionOpenLimits } from "./index.ts";
 import type { SessionStorage, SessionStorageAdapter } from "./contracts/storage.ts";
 import type { ExecuteTool, Model } from "./contracts/loop.ts";
 import { loadScenario, scriptedCompatibilityKey } from "./capabilities/model/scenario-file.ts";
@@ -177,7 +177,9 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
       try { relayGrant = resolveInferenceRelayGrant(config.model, inferenceRelayGrant); }
       catch (error) { return error instanceof Error ? error.message : "Inference relay grant is invalid"; }
     } : undefined;
-    const opened = adapter.open({ mode, cwd, identity: { sessionId, compatibilityKey }, config, requiredScriptDigest: script?.modelDigest, checkExecution });
+    const openLimits = sessionOpenLimits({ systemPrompt: config.system, config, catalog, staticTools: BUILTINS },
+      openWebDefinitions(config, webEgress));
+    const opened = adapter.open({ mode, cwd, intake: openLimits, identity: { sessionId, compatibilityKey }, config, requiredScriptDigest: script?.modelDigest, checkExecution });
     if (!opened.ok) {
       const code = opened.error.code;
       throw new SessionOpenError(code === "not_found" || code === "already_exists" || code === "owner_conflict" || code === "incompatible" || code === "invalid_config" ? code : "storage_failure", opened.error.message);
@@ -250,7 +252,7 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
         ...(inspection ? { observeModelCall: (...args) => {
           if (inspector?.active()) inspection.modelCall(...args);
         } } : {}),
-        systemPrompt: config.system, config, storage, imageInput, webTools, mcpTools: mcp?.bindings,
+        systemPrompt: config.system, config, storage, openLimits, imageInput, webTools, mcpTools: mcp?.bindings,
         ...(catalog ? { catalog } : {}),
         configureTurn(turn) {
         const captureRequest = (body: string) => {

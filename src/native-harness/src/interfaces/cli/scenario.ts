@@ -19,7 +19,7 @@ async function main() {
       if (process.env.HARNESS_CAPTURE_SCRIPT_REQUESTS === "1") requests.push(structuredClone(scenarioRequestCapture(request)));
     }),
   });
-  const session = createSession({ timelineTools, systemPrompt: "You are a test assistant.", configureTurn: () => ({
+  const session = createSession({ timelineTools, staticTools: [echoDefinition], systemPrompt: "You are a test assistant.", configureTurn: () => ({
     model, tools: [echoDefinition], executeTool: executeEcho,
   }) });
   let answer = "";
