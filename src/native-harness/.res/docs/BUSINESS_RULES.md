@@ -55,34 +55,21 @@ These rules are proposed in the
 
 ## Bounded context
 
-Starting values for [decision 0026](../decisions/0026-bounded-context.md). Tune
-them with captured requests and the long-session fixture.
+[Decision 0045](../decisions/0045-input-admission-and-request-sizing.md)
+implements [input size and request sizing, revision 6](bounded-context/0003-AMENDMENT-input-and-sizing/SPEC.md).
 
-| Rule | Initial default | Why |
+| Rule | Behavior | Source under `src/` |
 | --- | --- | --- |
-| Input admission | 8 KiB of normalized UTF-8 text per message or notice. | Gives clients an exact check and bounds one new input. |
-| Input take | 8 KiB of text and 16 items per inference boundary. | Several messages can steer the same turn while keeping the next batch small. |
-| Context storage read | 256 KiB of serialized records and 64 records. Scan at most 128 recent candidates for shared history. | Bound how much the builder loads even when the session is long. |
-| Text request estimate | Default to a 16,384-token context target, clamped to a lower configured model ceiling. Reserve 2,048 tokens for output and 1,024 for estimation error. Estimate one token per UTF-8 byte of serialized model-visible text and tool definitions for the initial text-only build. | Keeps the starting estimator simple and deliberately conservative. Tune with observed usage before adding image accounting. |
-| History allocation | Start with two thirds of the remaining budget for local history and one third for shared history. Either slice can use spare capacity from the other. | Preserve local conversation continuity on a busy shared session. |
-
-**Proposed** by [input size and request sizing 0003](bounded-context/0003-AMENDMENT-input-and-sizing/SPEC.md),
-revision 5. When shipped, these replace input admission, input take, context
-storage read and the text request estimate above:
-
-| Rule | Proposal | Why |
-| --- | --- | --- |
-| Input admission | No limit tied to the model. Transport limit only: 256 KiB of JSON-encoded text per input, with or without attachments, refused with `input_too_large`. | OpenCode, Pi and Hermes have no message limit. One input must fit a 1 MiB frame. |
-| Input take | Up to 16 inputs in order while their bytes fit half of (input budget − largest tool offer and system prompt), at 2 bytes per token, computed at each executable open. Always at least one. | Inputs that fit batch together, a large one goes alone, and a batch still fits after calibration. |
-| Context storage read | Taken inputs always read. History fills the remaining budget at 2 bytes per token, newest first, and is trimmed to fit. Count caps of 64 records and 128 shared candidates stay. | Large windows get large history; a large input never fails the read. |
-| Latest tool results | Tools marked `keepLatestWhole` (web, MCP, shell, `read_tool_result`) keep their latest result uncut; other results over 2 KiB are shortened. | The model needs the result it just asked for. |
-| Input too large for the model | Trim optional history, then `context_limit` with `limit: "input"`. Never truncate. | Every reference harness keeps the user's text intact and fails clearly. |
-| Bytes per token | 4, calibrated per session and model from reported usage on text-only calls, clamped to 2–6. No extra margin. | Matches the reference harnesses. One byte per token overcharged about 4x. |
-| Provider context overflow | One new, smaller model call per turn, then `context_limit` with `limit: "provider_context"`. | OpenCode and Pi shrink and retry once. |
-| Live queue | Always admit one event while draining; 1 MiB applies to the events behind it. | Two full-size events must not fail a connection. |
-| Reminder text, timeline fields | Own constants at 8 KiB. | They aren't conversation inputs. |
-
-Store adjustable defaults together in the context module at implementation.
+| Admission | After retry lookup, allow up to 256 KiB of UTF-8 in `JSON.stringify(text)`, including quotes and escapes. Join mixed text with newlines. A larger message or notice returns `input_too_large`, `maxBytes` and `actualBytes` without a write. | `contracts/input-limits.ts`, `state/storage/engine.ts` |
+| Window | Default to 16,384 tokens with 2,048 reserved for output and 1,024 for estimation error. Scripted and live models accept `contextBudget`. | `util/context-budget.ts`, `util/intake.ts` |
+| Intake | At executable open, subtract the system prompt and largest synchronous policy offer at 2 bytes/token from the input budget. Take up to 16 items in order within half the remaining bytes, always taking the head. Later MCP and turn-time offers affect request fit. | `index.ts`, `util/intake.ts` |
+| Storage | Read newly taken rows whole outside history caps. Optional history gets the remaining tokens × 2 bytes. Other required rows count toward 64 records. Scan up to 128 shared candidates. Policy evidence gets the full input budget × 2 bytes and 64 records. | `state/storage/inference.ts` |
+| History | Allocate two thirds of spare space locally and one third to shared history. Both can borrow spare capacity. Keep the latest exchange whole for tools marked `keepLatestWhole`. | `capabilities/context/session.ts` |
+| Fit | Trim optional history and preserve inputs. If a single newly taken input exceeds the remaining tokens while fixed material fits, report `context_limit` with `limit: "input"` and its ID, estimate and budget. Preserve aggregate diagnostics for fixed overflow or zero headroom. | `capabilities/context/session.ts` |
+| Estimate | Start at 4 bytes/token. Successful text-only usage calibrates future requests for the open model to 2–6 bytes/token. Transient retries reuse the frozen request. A 200 KiB log yielded about 6.5 bytes/token, clamped to 6. See the [log](bounded-context/0003-AMENDMENT-input-and-sizing/LOG.md). | `capabilities/model/chat-request.ts` |
+| Provider rejection | Lower the ratio and send at most one strictly smaller new call per turn. If rebuilding fails, size does not fall or the provider rejects again, report `provider_context`. | `index.ts`, `capabilities/model/runner.ts` |
+| Frames | Publish taken identities. Omit mixed parts that would overflow reconciliation and retrieve them through history. Allow one draining frame plus 1 MiB queued behind it. | `kernel/channels.ts`, `interfaces/protocol/operator.ts`, `interfaces/protocol/live-queue.ts` |
+| Other text | Reminder and routine text and timeline tool fields retain independent 8 KiB limits. | `contracts/input-limits.ts` |
 
 ## Operator and consumer controls
 

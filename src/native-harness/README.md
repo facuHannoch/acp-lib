@@ -96,7 +96,13 @@ phone needs network access to that port. The inspector stays local-only on port
 pages older events on request, and Channels shows recent captured requests
 and can load recent durable model-call summaries. For an offline capture run,
 use `HARNESS_CAPTURE_SCRIPT_REQUESTS=1 bun run start --script ./test-script.jsonl`.
-New messages and notices have an 8 KiB UTF-8 text limit. Web chat currently shows future
+Messages and notices accept up to 256 KiB of UTF-8 after JSON encoding the stored
+text, including quotes and escapes. Mixed text parts are joined with newlines.
+Larger inputs return `input_too_large` with `actualBytes` and `maxBytes` before
+any write. Shorten the text or send a file attachment. The acp-client native
+host exposes `NativeInputTooLargeError` with both counts.
+
+Web chat currently shows future
 replies, without replay or persistent browser history. Browser connections do not
 automatically reconnect after a network loss; press Connect again.
 
@@ -199,8 +205,18 @@ snapshot with the unchanged system prompt. Other turns are attributed JSON
 history; the active turn preserves native assistant/tool exchanges. Opaque
 provider state is not exposed in shared text. Tools remain a separate request
 field. All channels currently see all shared events; there is no scope filtering,
-summary, compaction or context budget. Rebuilding shared history also changes the
+summary or compaction. Rebuilding shared history also changes the
 request prefix; caching optimization is deferred.
+
+Both scripted and live models accept `contextBudget`. Without a profile,
+13,312 tokens remain for input after output and estimation reserves. Each
+request trims optional history first and keeps newly taken inputs whole.
+A message that cannot fit by itself can end its turn with `context_limit`
+and an `input` detail identifying the item, estimate and available tokens.
+The inspector shows request bytes and the frozen text estimate. Reported
+text-only usage calibrates future estimates between 2 and 6 bytes/token.
+An explicit upstream context rejection permits one smaller follow-up call
+per turn. See [decision 0045](.res/decisions/0045-input-admission-and-request-sizing.md).
 
 Live context shows the current shared base; Channels provides per-channel
 projections and exact inference snapshots. Those requests show how `context.build()`
