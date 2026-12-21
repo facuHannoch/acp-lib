@@ -22,7 +22,8 @@ export function toolDecision(config: ManagedConfig, references: readonly string[
   for (const reference of new Set(references)) {
     if (!Object.hasOwn(config.policies, reference)) throw new PolicyError(reference);
     const policy = config.policies[reference]!;
-    const next = Object.hasOwn(policy.tools, tool) ? policy.tools[tool]! : policy.fallback;
+    // Legacy fallback allow must not enable unattended command execution.
+    const next = Object.hasOwn(policy.tools, tool) ? policy.tools[tool]! : tool === "shell" ? "ask" : policy.fallback;
     if (next === "deny") return "deny";
     if (next === "ask") result = "ask";
   }

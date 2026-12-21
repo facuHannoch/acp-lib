@@ -11,6 +11,7 @@ type Entry = { request: ApprovalRequest; granted: boolean; closed: boolean; reso
  * model what it can do about it (decision 0021). */
 export const skipped = (code: string, detail?: string) => JSON.stringify({ ok: false, code, message: code === "approval_cancelled_by_suspension"
   ? "The tool did not run because the session or channel suspended; after resume request the action again if needed."
+  : code === "workspace_unavailable" ? "The workspace is missing or inaccessible. Restore it or reopen with a valid directory."
   : code === "invalid_arguments" ? `The tool did not run because its arguments are invalid: ${detail ?? "they do not match the tool's schema"}. Correct them and call it again.`
   : code === "tool_unavailable" ? `The tool did not run because it is not available${detail ? ` (${detail})` : ""}. Do not call it again unless it is offered.`
   : `The tool did not run (${code}).` });
@@ -79,6 +80,8 @@ export function createApprovalService(publish: (request: ApprovalRequest) => voi
  * turn. The synchronous span after the final signal checks is the linearization
  * point: durable evidence, invocation, started event, then await the promise. */
 export async function dispatchWithPolicy(options: {
+  /** Only resolved display fields can supplement the immutable call identity. */
+  approval?: Pick<ApprovalRequest, "command" | "cwd" | "outsideWorkspace" | "diff" | "diffTruncated">;
   decide(): ToolDecision; channel: string; turnId: number; call: ToolCall;
   signal: AbortSignal; suspension: AbortSignal; approvals: ReturnType<typeof createApprovalService>;
   /** May resolve with an outcome to record beside the result (decision 0021). */
@@ -99,7 +102,7 @@ export async function dispatchWithPolicy(options: {
   let request: ReturnType<typeof options.approvals.request> | undefined;
   if (rule === "ask") {
     if (suspension.aborted) return skip("approval_cancelled_by_suspension");
-    request = options.approvals.request({ requestId: randomUUID(), channel: options.channel, turnId: String(options.turnId),
+    request = options.approvals.request({ ...options.approval, requestId: randomUUID(), channel: options.channel, turnId: String(options.turnId),
       toolCallId: call.id, tool: call.name, arguments: call.arguments }, signal, suspension, options.recordSkip);
     const answer = await request.answer;
     if (!answer.allowed) return { content: answer.content, dispatched: false };

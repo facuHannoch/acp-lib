@@ -33,6 +33,15 @@ test("shell.keepEnv accepts inherited names only and detaches the validated list
   for (const shell of [null, { env: {} }, { keepEnv: "GH_TOKEN" }, { keepEnv: ["KEY=value"] }, { keepEnv: [1] }])
     expect(() => validateManagedConfig({ ...value, shell })).toThrow("config.shell");
 });
+test("shell ignores fallback and combines named decisions from every contributor", () => {
+  const config = validateManagedConfig({ ...value, policies: { ...value.policies,
+    yes: { fallback: "deny", tools: { shell: "allow" } }, no: { fallback: "allow", tools: { shell: "deny" } } } });
+  expect(toolDecision(validateManagedConfig(base, true), [LEGACY_POLICY], "shell")).toBe("ask");
+  expect(toolDecision(config, ["strict"], "shell")).toBe("ask");
+  expect(toolDecision(config, ["yes"], "shell")).toBe("allow");
+  expect(toolDecision(config, ["yes", "default"], "shell")).toBe("ask");
+  expect(toolDecision(config, ["yes", "no"], "shell")).toBe("deny");
+});
 test("JSON input rejects duplicate keys including escaped spellings", async () => {
   const { parseUniqueJson } = await import("../src/util/json.ts");
   expect(() => parseUniqueJson('{"config":{"policy":1,"\\u0070olicy":2}}')).toThrow("Duplicate field");
