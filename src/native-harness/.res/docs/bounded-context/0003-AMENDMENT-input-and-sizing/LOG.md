@@ -200,3 +200,29 @@ their static tools; custom callers get open-known tools only.
 - 180 tests passed across 18 files including boundaries. The three web-chat
   tests also passed after adding HTTP size assertions. Harness and root
   typechecks and diff checks passed. Awaiting M3 review.
+
+## 2026-12-21 14:43 (UTC-3) · cod1 · M4 model fit and provider overflow
+
+- Rebased onto shell M3 base 66157824. 343f4c31 returns HTTP 413 for
+  oversized local messages. LineWriter and LiveQueue both exclude the newline
+  from the frame limit. ab3729f9 updates the two in-process queue regressions
+  to exercise overflow behind a draining frame.
+- 15424101 reports individual input overflow before a model reservation on
+  both paths. The estimate uses the rendered input's incremental cost at the
+  frozen ratio. The budget is the remaining tokens after fixed overhead,
+  recovered from the open history byte allowance divided by the minimum ratio.
+  Legacy turns now carry the same typed failures as configured turns.
+- 3a055a2a parses explicit scripted invalid_request context rejections without
+  chunks and lowers the model ratio for subsequent builds. 0b958fe7 keeps the
+  one follow-up inside the existing inference closure in index.ts (454 lines)
+  to share routing, offer and call handling without a kernel change. Rebuilds
+  that fail preflight or cannot shrink produce provider_context without a
+  capture or reservation. A rejection after resume checks durable call pages
+  for a previous failed invalid request followed by success in that turn.
+- AC5 and AC8 covered with legacy and explicit budgets, scripted sequences,
+  simulated HTTP and streaming failures, frozen transient retries, partial
+  output, tools and checkpoint resume. Harness and root typechecks passed.
+  One SQLite reopen test timed out at five seconds on the combined base.
+  Rerunning the 21 files with --timeout 20000 passed all 128 tests, including
+  boundaries and shell, with that test at 1.86 seconds. Diff checks passed.
+  Awaiting M4 review. Consumer error and omitted reconciliation parts remain M5.
