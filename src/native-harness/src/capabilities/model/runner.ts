@@ -44,6 +44,23 @@ function take<T>(result: StorageResult<T>): T {
   if (!result.ok) throw new ModelStorageError(`Model call storage ${result.error.code}: ${result.error.message}`);
   return result.value;
 }
+/** Only a provider-context follow-up can leave a failed call followed by
+ * success in a still-live turn. Consult durable pages only on a rejection
+ * after resume, so a checkpoint cannot grant another follow-up. */
+export function usedContextFollowUp(store: ModelCallStore, turnId: string): boolean {
+  let cursor: string | undefined, rejected = false;
+  do {
+    const page = take(store.readCalls(cursor));
+    for (const call of page.calls) {
+      if (call.turnId !== turnId) continue;
+      if (rejected && call.outcome === "succeeded") return true;
+      if (call.outcome === "failed" && call.attempts.at(-1)?.outcome === "invalid_request") rejected = true;
+    }
+    cursor = page.next;
+  } while (cursor);
+  return false;
+}
+
 function validResponse(response: ModelResponse): boolean {
   if (!response || response.role !== "assistant" || !(response.content === null || typeof response.content === "string") || !Array.isArray(response.calls)) return false;
   if (!(response.stopReason === "complete" && response.calls.length === 0 || response.stopReason === "tool_calls" && response.calls.length > 0 || response.stopReason === "output_limit")) return false;

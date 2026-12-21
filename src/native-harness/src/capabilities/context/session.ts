@@ -43,7 +43,7 @@ export function createSessionContext(storage: InferenceStorageReads, sessionId: 
   return {
     async build(turn: { channelId: string; turnId: number }, offerTools: (policies: readonly string[]) => Offer,
       signal?: AbortSignal, approvals?: { answerTool: string; read: ReadWorkerApprovals },
-      keepLatestWhole?: readonly string[]): Promise<Exclude<ContextBuildResult, { ok: true }> | { ok: true; value: InferenceContext; budget: ContextBudgetMeasurement }> {
+      keepLatestWhole?: readonly string[], rejectedBytes?: number): Promise<Exclude<ContextBuildResult, { ok: true }> | { ok: true; value: InferenceContext; budget: ContextBudgetMeasurement }> {
       const overflow = (detail?: ContextLimitFailure) => ({ ok: false, code: "context_limit",
         message: "Required inference material exceeds the context budget", ...(detail ? { detail } : {}) } as const);
       const read = storage.readInferenceContext({ ...turn, limits, keepLatestWhole });
@@ -139,6 +139,9 @@ export function createSessionContext(storage: InferenceStorageReads, sessionId: 
         ...(approvalMessage ? { privateApprovalContext: true } : {}),
         representedItemIds: active.sort(order).flatMap(row => row.itemId === undefined ? [] : [row.itemId]), takenItemIds };
       const finalBudget = measure(value.messages);
+      // A rejected rebuild has no call, capture or attempt reservation.
+      if (rejectedBytes !== undefined && finalBudget.requestBytes >= rejectedBytes)
+        return overflow({ limit: "provider_context" });
       // Diagnostics must not be able to mutate or prevent the provider request.
       if (capture) {
         try {

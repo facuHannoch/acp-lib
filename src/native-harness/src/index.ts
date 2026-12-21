@@ -21,7 +21,7 @@ import { chatRequestSizer, sessionRequestSizing } from "./capabilities/model/cha
 import { MIN_BYTES_PER_TOKEN, type ContextLimitFailure, type ContextLimits } from "./contracts/context.ts";
 import { createChannelScheduler } from "./kernel/channels.ts";
 import { runTurn } from "./kernel/loop.ts";
-import { ModelCallError, runModelCall } from "./capabilities/model/runner.ts";
+import { ModelCallError, runModelCall, usedContextFollowUp } from "./capabilities/model/runner.ts";
 import { getModelAttempt } from "./capabilities/model/attempt.ts";
 import { createApprovalService, dispatchWithPolicy } from "./governance/permissions/gate.ts";
 import { toolDecision } from "./governance/policy/resolve.ts";
@@ -218,6 +218,7 @@ export function createSession(options: SessionOptions): PersistentSession {
         ...(message.role === "tool" && message.outcome?.status === "failed" ? { failedResult: message.callId } : {}) };
       changes.publish();
     };
+    let followedUp = false;
     return runTurn({
       signal: port.signal, drainNotices: port.take, finish: port.finish, checkpoint: port.checkpoint, confirm: port.confirm,
       append,
@@ -311,42 +312,50 @@ export function createSession(options: SessionOptions): PersistentSession {
             ...(event.type === "tool_call" ? { invocationId: invocationId(turn.turnId, event.id) } : {}),
             ...(event.type === "message_completed" && recorded ? { messageId: String(recorded.seq) } : {}) } });
       },
-    }, async signal => {
-      const built = await context.build(turn, offer, signal, workerApprovals, keepLatestWhole);
+    }, async function infer(signal?: AbortSignal, rejectedBytes?: number): Promise<Extract<Message, { role: "assistant" }>> {
+      const built = await context.build(turn, offer, signal, workerApprovals, keepLatestWhole, rejectedBytes);
       signal?.throwIfAborted();
-      if (!built.ok) throw limitError(built.detail);
+      if (!built.ok) throw limitError(rejectedBytes === undefined ? built.detail : { limit: "provider_context" });
       const { tools, fixedToolCount, messages, takenItemIds, privateApprovalContext, representedItemIds: itemIds } = built.value;
       phase(turn.turnId, "model");
       const binding = getModelAttempt(services.model);
       let draftId: string | undefined;
       try {
-      const result = await runModelCall({ turnId: String(turn.turnId), itemIds, request: { messages, tools, takenItemIds,
-        ...("bytesPerToken" in built.budget ? { bytesPerToken: built.budget.bytesPerToken } : {}),
-        ...(privateApprovalContext ? { privateApprovalContext } : {}),
-        ...(contextBudget ? { contextBudget } : {}), ...(fixedToolCount === undefined ? {} : { fixedToolCount }) },
-        started: callId => {
-          phase(turn.turnId, "model", callId);
-          try { options.observeModelCall?.(turn.channelId, turn.turnId, callId); } catch { /* best-effort observation */ }
-        },
-        scripted: binding.scripted, store, attempt: binding.create, signal, settings: binding.settings,
-        delta: ({ messageId, text }) => { draftId = messageId; emit({ channel: turn.channelId,
-          event: { type: "text_delta", turnId: String(turn.turnId), messageId, text } }); },
-        incomplete: ({ messageId, reason }) => emit({ channel: turn.channelId,
-          event: { type: "text_incomplete", turnId: String(turn.turnId), messageId, reason } }),
-        receipt: (milestone, items, revision) => emit({ channel: turn.channelId, revision,
-          event: { type: "items_receipt", turnId: String(turn.turnId), items, milestone } }),
-      });
-      sizing.calibrate(messages, built.budget.requestBytes, result.inputTokens);
-      recorded = { seq: result.entry.seq, revision: result.revision }; changes.publish();
-      if (result.response.content) emit({ channel: turn.channelId, revision: result.revision,
-        event: { type: "message_completed", turnId: String(turn.turnId), messageId: result.messageId, position: position(turn.channelId, String(result.entry.seq)),
-          parts: [{ type: "text", text: result.response.content }] } });
-      return result.response;
+        const result = await runModelCall({ turnId: String(turn.turnId), itemIds, request: { messages, tools, takenItemIds,
+          ...("bytesPerToken" in built.budget ? { bytesPerToken: built.budget.bytesPerToken } : {}),
+          ...(privateApprovalContext ? { privateApprovalContext } : {}),
+          ...(contextBudget ? { contextBudget } : {}), ...(fixedToolCount === undefined ? {} : { fixedToolCount }) },
+          started: callId => {
+            phase(turn.turnId, "model", callId);
+            try { options.observeModelCall?.(turn.channelId, turn.turnId, callId); } catch { /* best-effort observation */ }
+          },
+          scripted: binding.scripted, store, attempt: binding.create, signal, settings: binding.settings,
+          delta: ({ messageId, text }) => { draftId = messageId; emit({ channel: turn.channelId,
+            event: { type: "text_delta", turnId: String(turn.turnId), messageId, text } }); },
+          incomplete: ({ messageId, reason }) => emit({ channel: turn.channelId,
+            event: { type: "text_incomplete", turnId: String(turn.turnId), messageId, reason } }),
+          receipt: (milestone, items, revision) => emit({ channel: turn.channelId, revision,
+            event: { type: "items_receipt", turnId: String(turn.turnId), items, milestone } }),
+        });
+        sizing.calibrate(messages, built.budget.requestBytes, result.inputTokens);
+        recorded = { seq: result.entry.seq, revision: result.revision }; changes.publish();
+        if (result.response.content) emit({ channel: turn.channelId, revision: result.revision,
+          event: { type: "message_completed", turnId: String(turn.turnId), messageId: result.messageId, position: position(turn.channelId, String(result.entry.seq)),
+            parts: [{ type: "text", text: result.response.content }] } });
+        return result.response;
       } catch (error) {
         // A storage failure can occur after a draft was published but before the
         // runner can write a normal terminal outcome. The draft must still end.
         if (error instanceof ModelCallError && error.message === "script_exhausted") throw Object.assign(new Error(error.message), { outcome: "script_exhausted" });
-        if (error instanceof ModelCallError && error.contextFailure) throw limitError(error.contextFailure);
+        if (error instanceof ModelCallError && error.contextFailure) {
+          if (error.contextFailure.limit !== "provider_context" || draftId || followedUp ||
+            (turn.resumed && usedContextFollowUp(store, String(turn.turnId)))) throw limitError(error.contextFailure);
+          // The rejected call is terminal. Rebuild once without another take or
+          // tool dispatch. runModelCall reserves fresh IDs and a new deadline.
+          followedUp = true;
+          sizing.rejected(built.budget.requestBytes);
+          return infer(signal, built.budget.requestBytes);
+        }
         if (error instanceof ModelCallError && error.providerFailure) throw Object.assign(error, { outcome: error.providerFailure });
         if (draftId && !(error instanceof ModelCallError)) emit({ channel: turn.channelId,
           event: { type: "text_incomplete", turnId: String(turn.turnId), messageId: draftId, reason: "failed" } });
