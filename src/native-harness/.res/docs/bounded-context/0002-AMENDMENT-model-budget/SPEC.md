@@ -43,6 +43,10 @@ The larger context window works without requesting a cap.
 
 ## Measuring and fitting a request
 
+> Amended by [0003](../0003-AMENDMENT-input-and-sizing/SPEC.md), §§3–6.
+> The conservative text estimate and independent storage bounds below are
+> superseded by calibrated text sizing and window-derived history reads.
+
 The input budget is the configured context window minus the effective output
 reserve and estimation margin. Measure the instructions, messages, complete
 offered tool definitions, required exchanges, provider framing, and any

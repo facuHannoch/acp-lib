@@ -5,9 +5,11 @@ import type { StorageResult, StoredTurn, TimelineEntry } from "./storage.ts";
 /** Effective limits for one session. Bytes refer to UTF-8 text or serialized
  * records as documented by the relevant operation. */
 export interface ContextLimits {
+  /** Encoded admission bound only. Never revalidate accepted rows on read. */
   readonly maxInputBytes: number;
   readonly maxTakenTextBytes: number;
   readonly maxTakenItems: number;
+  /** History headroom derived at open from remaining tokens at 2 bytes/token. */
   readonly maxReadBytes: number;
   readonly maxReadRecords: number;
   readonly maxSharedCandidates: number;
@@ -21,8 +23,9 @@ export type ContextTurnOutcome = Pick<StoredTurn, "channelId" | "turnId" | "stat
 
 /** Detached inputs for one build, all read at the StorageResult revision.
  * Each record list is ordered by timeline sequence. Merge required and optional
- * turn records by sequence before rendering them. Required records and complete
- * policy evidence fit in full or the read reports context_limit. */
+ * turn records by sequence before rendering them. Taken inputs, trigger,
+ * active attachment inputs and required tool exchanges are read in full.
+ * Count or complete policy evidence overflow reports context_limit. */
 export interface InferenceRead {
   readonly required: readonly TimelineEntry[];
   readonly optionalTurn: readonly TimelineEntry[];
@@ -35,10 +38,13 @@ export interface InferenceRead {
   readonly policyNames: readonly string[];
 }
 
-/** The session storage adapter supplies the coherent bounded read. */
+/** Read taken inputs outside the record, history byte and take bounds.
+ * Fill optional history newest first. Other open-turn rows remain trimmable. */
 export interface InferenceStorageReads {
   readInferencePolicies(turnId: number, limits: ContextLimits): StorageResult<readonly string[] | { readonly code: "context_limit" }>;
-  readInferenceContext(input: { channelId: string; turnId: number; limits: ContextLimits }):
+  readInferenceContext(input: { channelId: string; turnId: number; limits: ContextLimits;
+    /** Names of tools whose latest exchange must be returned whole. */
+    keepLatestWhole?: readonly string[] }):
     StorageResult<InferenceRead | { readonly code: "context_limit" }>;
 }
 
@@ -52,9 +58,18 @@ export interface ContextCapture {
   omitted: { active: number; local: number; shared: number };
 }
 
-/** Safe numeric accounting of one configured provider-equivalent request. */
-export interface ContextBudgetMeasurement {
-  estimator: "chat-completions-utf8-v1";
+/** A frozen request uses one ratio across all transient retries. */
+export const LEGACY_ESTIMATOR = "chat-completions-utf8-v1";
+export const REQUEST_ESTIMATOR = "chat-completions-utf8-v2";
+export const BYTES_PER_TOKEN = 4;
+export const MIN_BYTES_PER_TOKEN = 2;
+export const MAX_BYTES_PER_TOKEN = 6;
+
+/** V1 durable measurements predate calibrated text sizing. */
+export type ContextBudgetMeasurement = (
+  | { estimator: typeof LEGACY_ESTIMATOR }
+  | { estimator: typeof REQUEST_ESTIMATOR; bytesPerToken: number }
+) & {
   contextWindowTokens: number;
   outputReserveTokens: number;
   estimationMarginTokens: number;
@@ -66,6 +81,8 @@ export interface ContextBudgetMeasurement {
 }
 
 export type ContextLimitFailure =
+  /** One taken input alone exceeds the token budget after fixed overhead. */
+  | { limit: "input"; itemId: string; estimatedTokens: number; budget: number }
   | { limit: "required_storage" | "provider_context" }
   | { limit: "input_tokens" | "request_bytes"; budget: ContextBudgetMeasurement };
 
@@ -78,12 +95,23 @@ export function parseContextLimitFailure(reason: string): ContextLimitFailure | 
   try {
     const value = JSON.parse(reason.slice("context_limit:".length));
     if (value?.limit === "required_storage" || value?.limit === "provider_context") return { limit: value.limit };
-    if (!["input_tokens", "request_bytes"].includes(value?.limit) || value?.budget?.estimator !== "chat-completions-utf8-v1") return;
+    if (value?.limit === "input") {
+      const { itemId, estimatedTokens, budget } = value;
+      if (typeof itemId !== "string" || !itemId.trim() || !Number.isSafeInteger(estimatedTokens)
+        || !Number.isSafeInteger(budget) || budget < 0 || estimatedTokens <= budget) return;
+      return { limit: "input", itemId, estimatedTokens, budget };
+    }
+    if (!["input_tokens", "request_bytes"].includes(value?.limit)) return;
+    const { estimator, bytesPerToken } = value.budget ?? {};
+    if (estimator !== LEGACY_ESTIMATOR && estimator !== REQUEST_ESTIMATOR) return;
+    if (estimator === REQUEST_ESTIMATOR && (!Number.isFinite(bytesPerToken)
+      || bytesPerToken < MIN_BYTES_PER_TOKEN || bytesPerToken > MAX_BYTES_PER_TOKEN)) return;
     const fields = ["contextWindowTokens", "outputReserveTokens", "estimationMarginTokens", "inputBudgetTokens",
       "estimatedInputTokens", "toolDefinitionBytes", "requestBytes", "maxRequestBytes"] as const;
     if (fields.some(key => !Number.isSafeInteger(value.budget[key]) || value.budget[key] < 0)) return;
     const budget = Object.fromEntries(fields.map(key => [key, value.budget[key]])) as Omit<ContextBudgetMeasurement, "estimator">;
-    return { limit: value.limit, budget: { ...budget, estimator: "chat-completions-utf8-v1" } };
+    return { limit: value.limit, budget: estimator === LEGACY_ESTIMATOR
+      ? { ...budget, estimator } : { ...budget, estimator, bytesPerToken } };
   } catch { return; }
 }
 

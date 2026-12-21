@@ -16,7 +16,7 @@ import type { Message } from "./loop.ts";
 /** Expected failures never require callers to inspect SQLite or exception text. */
 export type StorageErrorCode =
   | "already_exists" | "not_found" | "owner_conflict" | "incompatible"
-  | "invalid_input" | "invalid_config" | "invalid_state" | "invalid_policy" | "closed"
+  | "input_too_large" | "invalid_input" | "invalid_config" | "invalid_state" | "invalid_policy" | "closed"
   /** The item ID was accepted earlier with a different payload signature. */
   | "item_conflict"
   /** The session lifecycle does not admit this work (suspending/suspended). */
@@ -33,7 +33,11 @@ export type StorageErrorCode =
   | "serialization_error" | "storage_failure" | "transfer_limit" | "invalid_cursor" | "unsupported_image" | "attachment_unavailable";
 
 /** A failed mutation leaves no partial domain changes. Do not retry blindly. */
-export interface StorageError { code: StorageErrorCode; message: string }
+export interface StorageError {
+  code: StorageErrorCode; message: string;
+  /** Encoded text counts supplied together for input_too_large. */
+  maxBytes?: number; actualBytes?: number;
+}
 
 /** A success returns only after commit and names the storage revision that
  * includes it (the current revision for reads and no-op calls). A failure
@@ -56,6 +60,9 @@ export interface StorageIdentity {
 export interface StorageOpenOptions {
   mode: "create" | "open";
   identity: StorageIdentity;
+  /** Install before recovery. All takes and routine wake checks share this
+   * allowance for the open, defaulting to LEGACY_INTAKE_LIMITS. */
+  intake?: IntakeLimit;
   /** Opt-in scripted identity check. Create persists identity.compatibilityKey
    * as scripted-jsonl-v1:<digest>:<systemHash>, with both hashes lowercase
    * 64-character hexadecimal SHA-256. The digest segment must equal this value.
@@ -359,11 +366,12 @@ export interface SessionStorage extends ModelCallStore, ReminderStorage, Timelin
    *    its StoredChannel (open, unnamed) and StoredParticipant; `participantIds`
    *    is unaffected until take.
    * Nothing is added to the timeline and no turn is created or changed. */
-  /** External notice retries compare durable identity before admission or
-   * policy validation for new work, through a path that writes nothing. */
+  /** Check durable identity first, including for external notices. For new
+   * messages and notices measure JSON.stringify(stored text) in UTF-8. Over
+   * maxInputBytes return input_too_large and both counts without a write. */
   acceptItem(input: AcceptItem, maxInputBytes?: number, options?: { imageInput?: boolean }): StorageResult<{ item: StoredItem; duplicate: boolean }>;
 
-  /** Start the channel's next turn by taking ALL its pending items, in
+  /** Start the channel's next turn by taking a nonempty prefix of pending items, in
    * acceptance order, in one transaction: create the running turn, move each
    * item received -> taken, append its timeline entry and link both to the turn.
    * A message entry renders as `Participant: <JSON id>\n\n<text>`; a notice as
@@ -373,7 +381,7 @@ export interface SessionStorage extends ModelCallStore, ReminderStorage, Timelin
    * unknown or retired channel is `not_found`/`channel_retired`). */
   beginTurn(channelId: string, intake?: IntakeLimit): StorageResult<TurnTake | null>;
 
-  /** Steering: take all items pending on a running turn's channel, exactly as
+  /** Steering: take the next pending prefix on a running turn's channel, exactly as
    * beginTurn does, at the turn's inference boundary. An empty take commits
    * nothing. A turn that is not running is `invalid_state` and takes nothing, so
    * a late caller cannot link items to an ended or checkpointed turn. Requires

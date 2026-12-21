@@ -48,6 +48,8 @@ export type ItemMilestone = "received" | "taken" | "delivered" | "seen" | "withd
  * turn's `message_completed`/`turn_ended` events carry the outcome. */
 export type SendResult =
   | { accepted: true; itemId: string; duplicate: boolean; milestone: ItemMilestone; turnId?: number }
+  /** No commit. Both counts include JSON quotes and escapes. */
+  | { accepted: false; error: string; code: "input_too_large"; maxBytes: number; actualBytes: number }
   | { accepted: false; error: string;
       code: "invalid_input" | "invalid_policy" | "incompatible" | "item_conflict" | "not_running" | "stopped" | "not_found" | "storage_failure"
         /** Decision 0014: the target channel is suspending or suspended. A retry of

@@ -68,3 +68,16 @@ marks oversized items omitted (S-M5); context-limit variants listed (S-M6);
 only taken inputs required (S-M7); scenario contract moved to M0 (S-M8);
 `keepLatestWhole` generalizes the web/MCP rule for the shell (X-B1); minors
 applied, including M3 split into kernel, storage and interface commits.
+
+## 2026-12-21 13:44 (UTC-3) · cod1 · M0 contracts
+
+- Decision 0045 and amended 0001/0002. Added encoded admission and receipt
+  errors, open-time intake and inference read contracts, tool retention,
+  reconcile omissions, v2 ratio diagnostics, scripted profiles and rejections.
+  Retained the deprecated 8 KiB symbol for callers migrating in M2/M3.
+- Focused Bun run (input-sizing-contract, attachment-input, storage-memory,
+  storage-sqlite and model-context-budget) reported 109 pass, 0 fail.
+  Six are expected failures under test.failing, covering read bytes, count
+  and intake on both adapters. Remove the marker when M2 implements 0045.
+  Rechecked the three parser/limit tests after narrowing fixture types.
+  bun run typecheck passed. Awaiting review before M1.

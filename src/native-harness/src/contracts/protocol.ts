@@ -293,7 +293,7 @@ export interface Methods {
 }
 export interface RpcRequest { jsonrpc: "2.0"; id: number; method: string; params: unknown }
 export type RpcResponse = { jsonrpc: "2.0"; id: number; result: unknown } |
-  { jsonrpc: "2.0"; id: number | null; error: { code: number; message: string; data: { code: string; expectedOffset?: number } } };
+  { jsonrpc: "2.0"; id: number | null; error: { code: number; message: string; data: { code: string; expectedOffset?: number; maxBytes?: number; actualBytes?: number } } };
 export interface RpcNotification { jsonrpc: "2.0"; method: "channel/event"; params: ChannelEvent }
 // ---- Requests from the harness to the host, decision 0021. IDs are numeric,
 // per connection, and separate from the IDs of host requests: direction tells

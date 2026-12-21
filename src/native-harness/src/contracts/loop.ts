@@ -16,6 +16,9 @@ export interface ToolDefinition {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
+  /** Require the entire latest exchange when it calls this tool. Local
+   * context policy only, excluded from provider schemas and wire sizing. */
+  keepLatestWhole?: boolean;
 }
 
 /** Legacy complete-response adapter. Wrap through the model call runner for

@@ -89,6 +89,10 @@ for receipt, policy, and compatibility details.
    taken steering and notices, and exchanges required for continuation.
    Return a typed context-limit error if the required material cannot fit.
 
+> Amended by [0003](../0003-AMENDMENT-input-and-sizing/SPEC.md), §§3–6.
+> The conservative text estimate and independent storage bounds below are
+> superseded by calibrated text sizing and window-derived history reads.
+
 Use a conservative estimator for v1 and keep storage read limits independent
 of the model budget. Start with the defaults in
 [Business rules](../../BUSINESS_RULES.md) and tune them during testing.

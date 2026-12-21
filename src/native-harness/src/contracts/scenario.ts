@@ -19,6 +19,8 @@ export type ScenarioModelRecord = {
   | { content?: never; calls?: never; failure: {
       kind: Extract<import("./model-execution.ts").ModelAttemptEvent, { type: "failure" }>["kind"];
       message: string;
+      /** Explicit upstream context rejection, terminal for this call. */
+      contextFailure?: { limit: "provider_context" };
     }; wait?: never }
   | { content?: never; calls?: never; failure?: never; wait: "cancel" }
 );

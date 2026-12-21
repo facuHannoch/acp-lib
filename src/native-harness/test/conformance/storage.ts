@@ -1,3 +1,4 @@
+import { LEGACY_INTAKE_LIMITS, MAX_INPUT_ENCODED_BYTES } from "../../src/contracts/input-limits.ts";
 import { createMemoryStorageAdapter } from "../../src/state/storage/memory.ts";
 import { legacyItemSignature } from "../../src/state/storage/policy-metadata.ts";
 import { describe, expect, test } from "bun:test";
@@ -43,7 +44,7 @@ export function storageConformance(name: string, location: () => SessionStorageA
 
   describe(`${name} storage conformance`, () => {
     const contextLimits: ContextLimits = {
-      maxInputBytes: 8192, maxTakenTextBytes: 8192, maxTakenItems: 16,
+      maxInputBytes: MAX_INPUT_ENCODED_BYTES, ...LEGACY_INTAKE_LIMITS,
       maxReadBytes: 4096, maxReadRecords: 8, maxSharedCandidates: 5,
       contextTokens: 16384, outputReserveTokens: 2048, estimationMarginTokens: 1024,
     };
@@ -99,7 +100,6 @@ export function storageConformance(name: string, location: () => SessionStorageA
         expect(read.localHistory.map(e => e.seq)).toContain(local.seq);
         expect(read.sharedHistory).toEqual([]);
         expect(read.policyNames).toEqual(["guest", "owner"]);
-        expect(ok(s.readInferenceContext({ ...request, limits: { ...contextLimits, maxReadBytes: 64 } }))).toEqual({ code: "context_limit" });
         expect(ok(s.readInferenceContext({ ...request, limits: { ...contextLimits, maxReadRecords: 1 } }))).toEqual({ code: "context_limit" });
         refused(s.readInferenceContext({ ...request, channelId: "busy" }), "not_found");
         const withShared = ok(s.readInferenceContext({ ...request, limits: { ...contextLimits, maxSharedCandidates: 8 } }));
@@ -120,6 +120,26 @@ export function storageConformance(name: string, location: () => SessionStorageA
         return ok(adapter.open({ mode: "open", identity: id(), config }));
       }
     });
+
+    // Decision 0045 lands before the adapters. Remove .failing in M2.
+    for (const [bound, overrides] of [
+      ["history bytes", { maxReadBytes: 64 }],
+      ["record count", { maxReadRecords: 1 }],
+      ["take allowance", { maxTakenTextBytes: 1 }],
+    ] as const) {
+      test.failing(`taken inputs are read in full outside the ${bound} bound`, () => {
+        const { s } = create();
+        try {
+          ok(msg(s, "first", "c1", "a"));
+          ok(msg(s, "second", "c1", "b"));
+          const turnId = begin(s).turn.turnId;
+          const read = ok(s.readInferenceContext({ channelId: "c1", turnId, limits: { ...contextLimits, ...overrides } }));
+          if ("code" in read) throw new Error(read.code);
+          expect(read.takenItemIds).toEqual(["a", "b"]);
+          expect(read.required.map(row => row.message.content)).toEqual([expect.stringContaining("first"), expect.stringContaining("second")]);
+        } finally { ok(s.close()); }
+      });
+    }
 
     test("inference overflows if complete policy evidence cannot fit", () => {
       const policyName = "é".repeat(4000);

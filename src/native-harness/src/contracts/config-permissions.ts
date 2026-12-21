@@ -12,7 +12,9 @@ export interface ModelContextBudget {
   estimationMarginTokens?: number;
   maxRequestBytes?: number;
 }
-export type ManagedModel = { protocol: "scripted"; script: string; imageInput?: boolean }
+/** Scripted requests use the same portable budget, with maxOutputTokens
+ * affecting sizing only. The script supplies responses, never the profile. */
+export type ManagedModel = { protocol: "scripted"; script: string; imageInput?: boolean; contextBudget?: ModelContextBudget }
   | { protocol: "openrouter"; model: string; apiKeyEnv: string; imageInput?: boolean; contextBudget?: ModelContextBudget }
   | { protocol: "openai-compatible"; providerId: string; model: string; baseUrl: string; contextBudget?: ModelContextBudget } & ({ credentialMode?: never; apiKeyEnv?: string } | { credentialMode: "relay"; apiKeyEnv?: never })
   | { protocol: "opencode-go"; model: string; apiKeyEnv?: string; contextBudget?: ModelContextBudget };

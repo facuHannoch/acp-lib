@@ -62,9 +62,11 @@ export interface OperatorMethods {
   "session/create": { params: import("./protocol.ts").CreateParams; result: OpenResult };
   "session/open": { params: LoadResultOpenParams; result: OpenResult };
   "channel/observe": { params: { channel: string }; result: ChannelObservation };
+  /** Retain identity and receipt even when parts would overflow the frame.
+   * Read omitted content through channel/messages. */
   "channel/reconcile": {
     params: { channel: string; itemIds?: string[]; turnIds?: string[]; cursor?: string };
-    result: { revision: number; items: ItemStatus[]; turns: TurnStatus[]; unknownItemIds: string[]; unknownTurnIds: string[];
+    result: { revision: number; items: (ItemStatus & { omitted?: true })[]; turns: TurnStatus[]; unknownItemIds: string[]; unknownTurnIds: string[];
       replies: { messageId: string; turnId: string; position: MessagePosition }[]; next?: string };
   };
   "channel/messages": { params: ConversationPageRequest; result: { messages: ConversationMessage[]; next?: string } };

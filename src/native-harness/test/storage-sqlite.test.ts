@@ -1,3 +1,4 @@
+import { LEGACY_INTAKE_LIMITS, MAX_INPUT_ENCODED_BYTES } from "../src/contracts/input-limits.ts";
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -342,7 +343,7 @@ test("inference sizes rows before point-reading bodies and uses bounded indexed 
   } as typeof Database.prototype.query);
   try {
     const read = ok(s.readInferenceContext({ channelId: "local", turnId, limits: {
-      maxInputBytes: 8192, maxTakenTextBytes: 8192, maxTakenItems: 16,
+      maxInputBytes: MAX_INPUT_ENCODED_BYTES, ...LEGACY_INTAKE_LIMITS,
       maxReadBytes: 4096, maxReadRecords: 8, maxSharedCandidates: 8,
       contextTokens: 16384, outputReserveTokens: 2048, estimationMarginTokens: 1024,
     } }));
