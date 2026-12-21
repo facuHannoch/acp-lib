@@ -70,7 +70,7 @@ const definition = ({ name, description, parameters }: ToolDefinition): ToolDefi
  * dispatch. The job definition is supplied by the shell capability when installed. */
 function fixedOffer(tools: ToolDefinition[], catalog: boolean) {
   const shell = tools.some(tool => tool.name === "shell");
-  const fixed = shell ? tools : tools.filter(tool => tool.name !== "shell_job");
+  const fixed = shell ? [...tools] : tools.filter(tool => tool.name !== "shell_job");
   if (catalog || shell) fixed.push(readToolResultDefinition);
   return fixed;
 }

@@ -35,6 +35,8 @@ is confirmed. Resume unblocks pending notices and leaves terminal jobs alone.
 ## Compatibility
 
 Legacy references without source route to host. Durable results can expire.
+New references include source. Older importers reject that field as an
+invalid tool outcome (invalid_input), even though the archive version is unchanged.
 Assembly binds a session-local HarnessResultStore for streamed writes and
 byte-range reads. Only shell-enabled views expose the returned path.
 Host byte callbacks and channel notices retain their wire shapes. Existing
