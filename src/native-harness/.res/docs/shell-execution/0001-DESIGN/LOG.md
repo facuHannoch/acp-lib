@@ -180,3 +180,26 @@ text bytes. Actual Bash and job implementations remain M3 and M5.
 - Harness `bun test --timeout 30000 ./test/{result-store,session-intake,tools-catalog,tools-protocol,config-policy,boundaries,model-stream-adapter,development-cli,workspace-protocol,workspace-storage,storage-memory,storage-sqlite}.test.ts` passed 178 tests.
 - acp-client `bun test --timeout 30000 ./test/native/{functions,function-host,workspace}.test.ts` passed 18 tests.
 - `git diff --check 075e941a` passed.
+
+## 2026-12-21 14:37 (UTC-3) · cod2 · M3 foreground shell
+
+Rebased on 70b49740. Copied fixed offers before adding the reader and
+documented older importers in 0048. Amended 0046 before implementation
+for workspace-aware sizing under ownership, a command-only port and output
+backpressure. Kept legacy intake when supplied storage lacks openLimits.
+
+Bash owns a process group with bounded termination and drain. Tests cover
+child-held pipes, escalation, interruption, timeout, environment filtering,
+independent directories, nonzero exit and escaped output. Overflow combines
+streams in arrival order on disk and previews them separately. Dispatch
+uses the existing approval gate, asks by default, checks workspace again
+and passes the exact command and cwd. The stdio test verifies one launch.
+Background requests are unavailable until M5. Edit is M4.
+
+- Both projects passed `bun run typecheck`. `git diff --check 70b49740` passed.
+- Harness `bun test --timeout 30000 ./test/{bash-runner,shell-protocol,shell-tool,approval-protocol,result-store,session-intake,config-policy,workspace-storage,workspace-protocol,development-cli,tools-catalog,tools-protocol,boundaries,storage-memory,storage-sqlite}.test.ts` passed 200 tests.
+- Updated acp-client tool-list expectations for workspace sessions. One
+  combined rerun hit the host test's 60 ms startup deadline. Unchanged
+  `bun test --timeout 30000 ./test/native/host.test.ts` passed 35 tests and
+  `bun test --timeout 30000 ./test/native/{workspace,functions,context-budget}.test.ts`
+  passed 14 tests separately.
