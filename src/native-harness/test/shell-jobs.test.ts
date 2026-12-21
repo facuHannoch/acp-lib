@@ -72,7 +72,8 @@ function rig(sqlite = false, run?: ExecutionPort["run"]) {
     get session() { return current.session; }, launches, seen, inference, blocked, send, results,
     launch: (channel: string) => call(channel, "shell", { command: "test", background: true }),
     control: (channel: string, id: string, action: string) => call(channel, "shell_job", { id, action }),
-    read: (channel: string, result_id: string) => call(channel, "read_tool_result", { result_id }),
+    read: (channel: string, result_id: string, offset?: number, length?: number) =>
+      call(channel, "read_tool_result", { result_id, offset, length }),
     records() {
       const rows = current.storage.workspaceRecords!.all();
       if (!rows.ok) throw Error(rows.error.message);
@@ -247,4 +248,32 @@ test("typed launch failures never return a job ID or send completion", async () 
   expect(result.id).toBeUndefined();
   expect(r.records()[0]).toMatchObject({ state: "terminal", noticePending: false, outcome: { status: "failed", code: "launch_failed" } });
   expect(r.session.snapshot().items).toHaveLength(1);
+});
+
+test("live reads see bytes on disk before the job writer publishes the new count", async () => {
+  await using r = rig();
+  const begin = r.results.begin!;
+  const visible = Promise.withResolvers<void>(), publish = Promise.withResolvers<void>();
+  r.results.begin = async owner => {
+    const file = await begin(owner);
+    const reference = { ...file.reference };
+    return { ...file, reference, async append(chunk) {
+      await file.append(chunk);
+      // Hold the append continuation exactly where the OS write has become
+      // readable but the reference still describes the previous chunk.
+      if (reference.bytes) { visible.resolve(); await publish.promise; }
+      reference.bytes = file.reference.bytes;
+    } };
+  };
+  const { id } = await r.launch("a");
+  const { result_id, bytes } = await r.control("a", id, "output");
+  const append = r.launches[0]!.request.output("stdout", Buffer.from("abcdefgh"));
+  try {
+    await visible.promise;
+    for (let i = 0; i < 6; i += 2) {
+      expect(await r.read("a", result_id, bytes + i, 2)).toMatchObject({
+        ok: true, text: "abcdefgh".slice(i, i + 2), total_bytes: bytes + 8, eof: false,
+      });
+    }
+  } finally { publish.resolve(); await append; }
 });

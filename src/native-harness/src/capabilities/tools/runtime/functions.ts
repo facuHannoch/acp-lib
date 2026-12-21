@@ -103,7 +103,7 @@ export function locateResult(view: StorageSnapshot, resultId: string): { channel
  * harness, never from the arguments: only the channel that produced a result
  * can read it, whatever it has seen in shared history. */
 export async function readResult(options: {
-  locateJobOutput?(resultId: string): ReturnType<typeof locateResult>;
+  locateJobOutput?(resultId: string): (NonNullable<ReturnType<typeof locateResult>> & { live: boolean }) | undefined;
   executor: FunctionExecutor | undefined; results?: HarnessResultStore; view: StorageSnapshot; channel: string; arguments: string; limits: ToolLimits; signal: AbortSignal; now?: () => number;
 }): Promise<Settled> {
   let args: ReadToolResultArgs;
@@ -117,7 +117,8 @@ export async function readResult(options: {
     || (args.ignore_case !== undefined && (!search || typeof args.ignore_case !== "boolean"))
     || !Number.isSafeInteger(offset) || offset < (search ? 1 : 0) || !Number.isSafeInteger(length) || length < 1)
     return failure("failed", "invalid_arguments", "Use a byte offset or a literal pattern with a 1-based line offset, optional ignore_case and positive length.");
-  const found = options.locateJobOutput?.(args.result_id) ?? locateResult(options.view, args.result_id);
+  const job = options.locateJobOutput?.(args.result_id);
+  const found = job ?? locateResult(options.view, args.result_id);
   if (!found) return failure("failed", "result_not_found", "No stored result has this result_id. Use an ID returned by a tool in this conversation.");
   if (found.channel !== options.channel) return failure("failed", "result_forbidden", "That result belongs to another conversation and cannot be read here.");
   if (found.reference.expiresAt !== undefined && Date.parse(found.reference.expiresAt) <= (options.now ?? Date.now)())
@@ -129,8 +130,11 @@ export async function readResult(options: {
     const page = await producer.read({ resultId: args.result_id, invocationId: `${found.turnId}:${found.callId}`,
       channel: options.channel, offset, length }, options.signal);
     options.signal.throwIfAborted();
+    // stat can see a live write before the append continuation updates the
+    // reference. Only a live job can grow past its published byte count.
+    const bound = job?.live ? page?.totalBytes : found.reference.bytes;
     if (typeof page?.text !== "string" || typeof page.eof !== "boolean" || !Number.isSafeInteger(page.totalBytes)
-      || (!page.eof && offset + bytes(page.text) > found.reference.bytes))
+      || (!page.eof && offset + bytes(page.text) > bound))
       throw new CallbackFailure("invalid_result", "The producer returned an invalid page.");
     return page;
   };

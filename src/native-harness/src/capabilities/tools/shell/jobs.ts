@@ -199,7 +199,7 @@ export function shellJobs(records: NonNullable<SessionStorage["workspaceRecords"
   return { launch, control, start, resources, busy: () => !!active.size,
     locate(id: string) {
       const job = outputs.get(id);
-      if (job?.output) return { channel: job.channel, turnId: job.turnId, callId: job.callId, reference: job.output };
+      if (job?.output) return { channel: job.channel, turnId: job.turnId, callId: job.callId, reference: job.output, live: job.state !== "terminal" };
     },
   };
 }
