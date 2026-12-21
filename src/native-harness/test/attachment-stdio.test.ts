@@ -35,7 +35,8 @@ test("stdio managed general-file upload, ordered push and download survive reope
       }
       const tracked = await first.client.reconcileChannel({ channel: "a", itemIds: ["msg"] });
       expect(tracked.items[0]?.parts).toEqual(receipt.item!.parts);
-      expect(started).toMatchObject({ messages: [{ itemId: "msg", parts: receipt.item!.parts }] });
+      expect(started).toMatchObject({ messages: [{ itemId: "msg" }] });
+      expect(started).not.toHaveProperty("messages.0.parts");
       expect(JSON.stringify(started)).not.toContain(data.subarray(0, 30).toString("base64"));
       const shared = await first.client.readAttachment({ channel: "b", id, offset: 0 });
       expect(Buffer.from(shared.data, "base64")).toEqual(data.subarray(0, 524288));

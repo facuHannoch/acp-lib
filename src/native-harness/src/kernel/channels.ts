@@ -5,7 +5,6 @@ import type { ChannelControls, ChannelStatus, ControlResult, LifecycleResult, Se
 import type { AcceptItem, SessionLifecycle, SessionStorage, StorageError, StorageResult, StorageSnapshot, StoredTurn, TimelineEntry } from "../contracts/storage.ts";
 import { attachmentFailureReason, parseAttachmentFailure } from "../contracts/attachments.ts";
 import { parseContextLimitFailure } from "../contracts/context.ts";
-import { attachmentView } from "../contracts/attachments.ts";
 
 export interface ChannelScheduler {
   wakeCommittedChannel(channelId: string): void;
@@ -117,9 +116,7 @@ export function createChannelScheduler(
   };
   const takenMessages = (entries: readonly TimelineEntry[]) => entries.flatMap(entry => {
     if (entry.kind !== "participant_message" || !entry.itemId) return [];
-    const parts = entry.message.role === "user" ? entry.message.parts : undefined;
-    return [{ itemId: entry.itemId, messageId: `item:${entry.itemId}`, position: String(entry.seq),
-      ...(parts ? { parts: attachmentView(parts, storage.readManagedAttachment, { timeline: true }) } : {}) }];
+    return [{ itemId: entry.itemId, messageId: `item:${entry.itemId}`, position: String(entry.seq) }];
   });
 
   /** Start the channel's next turn if storage has one to start. */
@@ -217,6 +214,10 @@ export function createChannelScheduler(
     }
     const result = storage.acceptItem(item, limits?.maxInputBytes, { imageInput });
     if (!result.ok) {
+      if (result.error.code === "input_too_large") {
+        const { code, message, maxBytes, actualBytes } = result.error;
+        return { accepted: false, code, error: message, maxBytes, actualBytes };
+      }
       const code = result.error.code;
       return { accepted: false, error: result.error.message, code: code === "invalid_input" || code === "item_conflict"
         || code === "invalid_policy" || code === "incompatible" || code === "not_running" || code === "not_found" || code === "channel_suspended" || code === "channel_retired" || code === "unsupported_image" || code === "transfer_limit" ? code : "storage_failure" };
