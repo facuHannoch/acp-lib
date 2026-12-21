@@ -38,10 +38,11 @@ test("in-process transport bounds synchronous delta bursts and preserves a gap b
   transport.subscribe(message => { if ("method" in message) seen.push(message); });
   source.send({ type: "text_delta", turnId: "1", messageId: "m", text: "a".repeat(600_000) });
   source.send({ type: "text_delta", turnId: "1", messageId: "m", text: "b".repeat(600_000) });
+  source.send({ type: "text_delta", turnId: "1", messageId: "m", text: "c".repeat(600_000) });
   source.send({ type: "text_delta", turnId: "1", messageId: "m", text: "ignored" });
   source.send({ type: "message_completed", turnId: "1", messageId: "m", reference: true });
-  for (let i = 0; i < 100 && seen.length < 3; i++) await new Promise(resolve => setTimeout(resolve, 0));
-  expect(seen.map(value => value.params.event.type)).toEqual(["text_delta", "text_gap", "message_completed"]);
+  for (let i = 0; i < 100 && seen.length < 4; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  expect(seen.map(value => value.params.event.type)).toEqual(["text_delta", "text_delta", "text_gap", "message_completed"]);
   expect(source.counts()).toEqual({ disconnected: 0, stopped: 0 }); transport.close();
 });
 
@@ -50,6 +51,8 @@ test("in-process nondroppable overflow closes the connection and stops the sessi
   transport.onClose(error => { closed = error; });
   const event = { type: "turn_ended", turnId: "1", outcome: "failed", error: "x".repeat(700_000) };
   source.send(event); source.send(event);
+  expect(closed).toBeUndefined();
+  source.send(event);
   expect(closed?.message).toContain("queue"); expect(source.counts()).toEqual({ disconnected: 1, stopped: 1 });
   expect(() => transport.send({ jsonrpc: "2.0", id: 1, method: "session/status", params: {} })).toThrow("closed");
 });
