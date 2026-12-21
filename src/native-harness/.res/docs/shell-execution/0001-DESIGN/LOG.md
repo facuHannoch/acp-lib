@@ -302,3 +302,35 @@ diff checks passed. Kept the SQLite startup experiment separate.
   timeout and reattachment). The reattachment test also left its wait for
   Alice's tool outstanding after session/create timed out. All three passed
   on targeted reruns with the original deadlines.
+
+## 2026-12-21 15:45 (UTC-3) · cod2 · M6 integration and acceptance
+
+On 48618a11, a2ceb4e0 fixes a live job read race. The regression holds the
+writer's published byte count behind a visible append. Three successive
+non-final reads use the observed file length. Before the fix the first failed
+with invalid_result. Host and settled references retain the recorded bound.
+Foreground process groups now have the owner-loss watcher too. Shell approvals
+show background and effective timeoutMs, including null for no deadline.
+
+- Both projects passed typecheck and diff checks passed.
+- Harness `bun test --timeout 30000 ./test/{bash-runner,shell-tool,shell-protocol,shell-jobs,result-store,edit-tool,edit-protocol,approval-protocol,workspace-protocol,session-intake,boundaries}.test.ts` passed 77 tests.
+- Root `bun test --timeout 30000 ./test/native/{shell,workspace,functions,host,context-budget}.test.ts` passed 50 tests. The new scripted HTTP provider drives
+  real ACP-client stdio for "check ./agents-even", verifies the bound path
+  in the offer, lists a file, approves a single outside edit, and reads the
+  actual long result by offset and literal pattern with no host executor.
+
+Local live acceptance used OpenRouter deepseek/deepseek-v4.1-flash through
+native stdio with a temporary workspace and six protocol approvals. Approved
+the listing, denied a marker write and verified absence, then approved and
+verified an edit. Three approved background launches produced one notice
+each. Normal exit woke the idle conversation. Channel suspension confirmed
+cleanup and held the interrupted notice until resume. SIGKILL of the owning
+harness followed by reopening the same session delivered uncertain. The two
+interrupted commands each wrote exactly one marker line. Nine turns completed.
+The credential was supplied only through the environment. The final scan of
+stderr, events retained by the driver and temporary files found no key.
+
+**Hub acceptance pending release.** The current Hub agent runs the previous
+build. Registered the post-release operator script as art-f4360a4222030c14
+(native-shell-hub-acceptance.md) under cod2-d. No deployment or reconfiguration.
+The coordinator owns README, BUSINESS_RULES and WORK updates.
