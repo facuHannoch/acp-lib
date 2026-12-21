@@ -41,3 +41,13 @@ Assembly binds a session-local HarnessResultStore for streamed writes and
 byte-range reads. Only shell-enabled views expose the returned path.
 Host byte callbacks and channel notices retain their wire shapes. Existing
 sessions need no job records.
+
+## M5 adapter details
+
+Keep machine-local resource records in a format 11 journal keyed by ID.
+The owner interprets the values. Allocate a result before launch and record
+its identity so a restart can measure the captured file even after a crash.
+A resource hold keeps channel suspension in `suspending` until both the turn
+and cleanup settle. Existing control deadlines can expire while status still
+shows this pending state. Await resource teardown before closing storage on
+stop or replacement. Adapters without streaming allocation omit job support.

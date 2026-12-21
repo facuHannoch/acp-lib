@@ -333,6 +333,12 @@ export interface SessionStorage extends ModelCallStore, ReminderStorage, Timelin
   readSession(): StorageResult<StoredSession>;
   /** Machine-local binding, omitted from exports. Absent on unbound sessions. */
   readonly cwd?: string;
+  /** Format 11 machine-local resource journal. Values belong to the resource
+   * owner and are not part of the portable timeline or archive. */
+  readonly workspaceRecords?: {
+    all(): StorageResult<string[]>;
+    put(id: string, value: string): StorageResult<void>;
+  };
   readExecution(): StorageResult<Pick<StorageSnapshot, "revision" | "session" | "channels" | "turns" | "items">>;
   readReadyChannels(intake?: IntakeLimit): StorageResult<{ lifecycle: SessionLifecycle; channels: string[] }>;
   readRevokedTools(): StorageResult<string[]>;
@@ -514,7 +520,11 @@ export interface SessionStorage extends ModelCallStore, ReminderStorage, Timelin
    * - already `suspending` or `suspended`: returned unchanged.
    * Pending items are never taken or discarded. `not_found`, `channel_retired`.
    * Allowed in every session lifecycle. */
-  beginChannelSuspend(channelId: string): StorageResult<StoredChannel>;
+  beginChannelSuspend(channelId: string, holdForResources?: boolean): StorageResult<StoredChannel>;
+  /** When holdForResources is true, keep suspending even after the turn settles
+   * (or if already idle). Release after confirmed cleanup. The last of turn
+   * settlement and release commits suspended. Stop/recovery drops the hold. */
+  releaseChannelSuspend(channelId: string): StorageResult<StoredChannel>;
 
   /** Clear the channel's individual suspension. `open` returns unchanged;
    * `suspending` is `invalid_state` (retry after it settles). A retired ID is

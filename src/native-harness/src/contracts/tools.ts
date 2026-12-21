@@ -182,6 +182,14 @@ export interface ResultMatches {
  * channel and invocation from committed evidence, never from model arguments.
  * Reading uses byte offsets. A file path is for shell-enabled views only. */
 export interface HarnessResultStore {
+  /** Allocate a durable result before launching a background producer.
+   * Persist the reference before writing. After a crash read().totalBytes
+   * gives the captured length, even without a final close. */
+  begin?(owner: { channel: string; invocationId: string }): Promise<{
+    reference: HarnessResultReference; path: string;
+    append(chunk: Uint8Array): Promise<void>;
+    close(): Promise<void>;
+  }>;
   write(owner: { channel: string; invocationId: string }, output: Uint8Array | AsyncIterable<Uint8Array>, signal: AbortSignal):
     Promise<{ reference: HarnessResultReference; path: string }>;
   read(request: ResultRead, signal: AbortSignal): Promise<ResultPage>;

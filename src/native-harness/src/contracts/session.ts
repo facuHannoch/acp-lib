@@ -174,6 +174,9 @@ export interface PersistentSession {
    * items stay pending. Does not wait for the
    * iteration and is not suspension. Late results are fenced by storage. */
   stop(reason: string): SessionStatus;
+  /** Await session-owned resource teardown before releasing storage ownership.
+   * Replacement cancels live resources even without an explicit stop. */
+  releaseResources?(reason: "stop" | "replacement"): Promise<void>;
   subscribe(listener: EventSink): () => void;
   subscribeSession(listener: SessionEventSink): () => void;
   /** Decision 0021. Absent on a session assembled without a catalog. */
