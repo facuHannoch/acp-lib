@@ -63,6 +63,15 @@ const customTool = (tool: ToolDefinition) => tool.name !== READ_TOOL_RESULT && t
   && !isReminderTool(tool.name) && !isWebTool(tool.name) && !tool.name.startsWith("mcp__");
 const definition = ({ name, description, parameters }: ToolDefinition): ToolDefinition => ({ name, description, parameters });
 
+/** Apply the same shell-dependent offer after policy filtering for sizing and
+ * dispatch. The job definition is supplied by the shell capability when installed. */
+function fixedOffer(tools: ToolDefinition[], catalog: boolean) {
+  const shell = tools.some(tool => tool.name === "shell");
+  const fixed = shell ? tools : tools.filter(tool => tool.name !== "shell_job");
+  if (catalog || shell) fixed.push(readToolResultDefinition);
+  return fixed;
+}
+
 /** Bound the take before storage recovery. No credentials, discovery, turn
  * callbacks or runtime availability checks participate in this calculation. */
 export function sessionOpenLimits(options: Pick<SessionOptions, "systemPrompt" | "config" | "staticTools" | "catalog" | "timelineTools">,
@@ -71,11 +80,12 @@ export function sessionOpenLimits(options: Pick<SessionOptions, "systemPrompt" |
   const tools = [...staticTools.filter(customTool),
     notifyChannelDefinition, ...(config?.limits?.unattendedTurns === undefined ? reminderDefinitions : guardedReminderDefinitions),
     ...web, ...((config ? config.timelineTools : options.timelineTools) ? timelineDefinitions : []),
-    ...(catalog?.catalog.map(definition) ?? []), ...(catalog || web.length ? [readToolResultDefinition] : [])];
+    ...(catalog?.catalog.map(definition) ?? [])];
+  const hasCatalog = !!catalog || web.length > 0;
   function* offers() {
-    if (!config) yield tools;
+    if (!config) yield fixedOffer(tools, hasCatalog);
     else for (const policy of Object.keys(config.policies))
-      yield tools.filter(tool => toolDecision(config, [policy], tool.name) !== "deny");
+      yield fixedOffer(tools.filter(tool => toolDecision(config, [policy], tool.name) !== "deny"), hasCatalog);
   }
   return deriveContextLimits(options.systemPrompt, offers(), chatRequestSizer(...sizingArguments(config?.model), undefined, MIN_BYTES_PER_TOKEN));
 }
@@ -181,12 +191,11 @@ export function createSession(options: SessionOptions): PersistentSession {
       const builtins = allowed([...services.tools.filter(customTool), notifyChannelDefinition, ...sessionReminderDefinitions, ...web,
         ...[...(options.mcpTools?.values() ?? [])].filter(tool => tool.available()).map(tool => tool.definition),
         ...((owner.value === undefined ? options.timelineTools : config.timelineTools) ? timelineDefinitions : [])]);
-      if (!catalog && !builtins.some(tool => tool.name === "shell")) { offered = new Set(builtins.map(tool => tool.name)); return { tools: [...builtins] }; }
       const available = catalog?.offered() ?? { fixed: [], changeable: [] };
-      const fixed = [...builtins, ...allowed(available.fixed).map(definition), readToolResultDefinition];
+      const fixed = fixedOffer([...builtins, ...allowed(available.fixed).map(definition)], !!catalog);
       const tools = [...fixed, ...allowed(available.changeable).map(definition)];
       offered = new Set(tools.map(tool => tool.name));
-      return { tools, fixedToolCount: fixed.length };
+      return catalog ? { tools, fixedToolCount: fixed.length } : { tools };
     };
     /** The latest commit of this turn; `failedResult` names the call whose
      * paired result recorded a typed failure (its event reports that commit). */

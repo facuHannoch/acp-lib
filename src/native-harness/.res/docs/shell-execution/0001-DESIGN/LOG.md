@@ -166,3 +166,17 @@ Updated the strict catalog expectation for that exemption.
   passed 17 tests.
 - Pending cod1 M2 integration, rebase and verification of the full latest
   page in the next model request.
+
+## 2026-12-21 14:23 (UTC-3) · cod2 · M2 integration recheck
+
+Rebased on 075e941a. Open-time sizing and turn offers now share the
+shell-dependent rules after policy filtering. A static shell and job control
+definition count alongside one reader. A denied shell alone supplies neither
+scoped tool. The fixture compares each next model input against the committed
+result, including a shell preview above 2 KiB and a reader page above 16,000
+text bytes. Actual Bash and job implementations remain M3 and M5.
+
+- Both projects passed `bun run typecheck`.
+- Harness `bun test --timeout 30000 ./test/{result-store,session-intake,tools-catalog,tools-protocol,config-policy,boundaries,model-stream-adapter,development-cli,workspace-protocol,workspace-storage,storage-memory,storage-sqlite}.test.ts` passed 178 tests.
+- acp-client `bun test --timeout 30000 ./test/native/{functions,function-host,workspace}.test.ts` passed 18 tests.
+- `git diff --check 075e941a` passed.

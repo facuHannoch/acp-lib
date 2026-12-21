@@ -31,12 +31,15 @@ test("without a host, shell offers the exempt reader and persisted output surviv
     const results = createResultStore(directory, identity.sessionId, () => time);
     let args: Record<string, unknown> | undefined;
     const offers: string[][] = [];
-    const session = createSession({ config, systemPrompt: config.system, storage, results,
+    const seen: string[] = [];
+    const session = createSession({ config, systemPrompt: config.system, storage, results, staticTools: [fixture],
       configureTurn(turn) {
         let first = true;
         return {
           tools: [fixture],
-          async model(_messages, tools) {
+          async model(messages, tools) {
+            const last = messages.at(-1);
+            if (last?.role === "tool") seen.push(last.content);
             offers.push(tools.map(t => t.name));
             if (!first) return { role: "assistant", content: "done", calls: [] };
             first = false;
@@ -49,7 +52,7 @@ test("without a host, shell offers the exempt reader and persisted output surviv
               Buffer.from(contents), signal!);
             resultId = saved.reference.resultId;
             path = saved.path;
-            return { content: JSON.stringify({ result_id: resultId, path }), outcome: { status: "succeeded", reference: saved.reference } };
+            return { content: JSON.stringify({ result_id: resultId, path, preview: contents.slice(0, 3000) }), outcome: { status: "succeeded", reference: saved.reference } };
           },
         };
       },
@@ -69,6 +72,7 @@ test("without a host, shell offers the exempt reader and persisted output surviv
         off();
         const message = session.snapshot().timeline.findLast(e => e.message.role === "tool")?.message;
         if (message?.role !== "tool") throw Error("missing result");
+        expect(seen.at(-1)).toBe(message.content);
         expect(Buffer.byteLength(message.content)).toBeLessThanOrEqual(TOOL_LIMITS.readBytes);
         return JSON.parse(message.content);
       },
@@ -91,6 +95,7 @@ test("without a host, shell offers the exempt reader and persisted output surviv
     expect(await rig.run("a", { ...query, offset: 0 })).toMatchObject({ code: "invalid_arguments" });
     expect(await rig.run("a", { result_id: path })).toMatchObject({ code: "result_not_found" });
     const page = await rig.run("a", {});
+    expect(Buffer.byteLength(page.text)).toBeGreaterThan(16_000);
     expect(page.text).not.toContain("�");
     expect(page.next_offset).toBe(Buffer.byteLength(page.text));
     rig.close();

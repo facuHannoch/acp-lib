@@ -1,3 +1,4 @@
+import { readToolResultDefinition } from "../src/capabilities/tools/runtime/catalog.ts";
 import { expect, test } from "bun:test";
 import { createSession, sessionOpenLimits } from "../src/index.ts";
 import { bindModelAttempt } from "../src/capabilities/model/attempt.ts";
@@ -25,11 +26,25 @@ test("open uses the largest single policy offer at two bytes/token including sta
   const large = tool("large", 2000), host = tool("host", 3000);
   const limits = sessionOpenLimits({ systemPrompt: settings.system, config: settings, staticTools: [large, tool("small", 1000)],
     catalog: { catalog: [{ ...host, handler: "handler", group: "fixed" }] } });
-  const expected = chatRequestSizer("scripted-fixture", false, settings.model.contextBudget!, undefined, 2)([large, host])([
+  const expected = chatRequestSizer("scripted-fixture", false, settings.model.contextBudget!, undefined, 2)([large, host, readToolResultDefinition])([
     { role: "system", content: composeSystemPrompt(settings.system) },
   ]);
   const remaining = 13_312 - expected.estimatedInputTokens;
   expect(limits).toMatchObject({ maxTakenTextBytes: remaining, maxTakenItems: 16, maxReadBytes: remaining * 2, maxPolicyBytes: 26_624 });
+});
+
+test("open sizes the scoped shell tools once and only with an allowed shell", () => {
+  const settings = config();
+  const shell = { ...tool("shell", 200), keepLatestWhole: true };
+  const job = tool("shell_job", 100);
+  const options = { systemPrompt: settings.system, config: settings, staticTools: [shell, job] };
+  settings.policies = { open: { fallback: "deny", tools: { shell: "allow" } } };
+  const expected = chatRequestSizer("scripted-fixture", false, settings.model.contextBudget!, undefined, 2)(
+    [shell, job, readToolResultDefinition])([{ role: "system", content: composeSystemPrompt(settings.system) }]);
+  expect(sessionOpenLimits(options).maxTakenTextBytes).toBe(13_312 - expected.estimatedInputTokens);
+  expect(sessionOpenLimits({ ...options, catalog: { catalog: [] } })).toEqual(sessionOpenLimits(options));
+  settings.policies.open!.tools.shell = "deny";
+  expect(sessionOpenLimits(options)).toEqual(sessionOpenLimits({ ...options, staticTools: [] }));
 });
 
 test("a full take fits after calibration, and later inputs advance once in FIFO order", async () => {
