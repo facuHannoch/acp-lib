@@ -44,6 +44,25 @@ export function storageConformance(name: string, location: () => SessionStorageA
   const begin = (s: SessionStorage, channelId = "c1") => ok(s.beginTurn(channelId))!;
 
   describe(`${name} storage conformance`, () => {
+    test("encoded admission covers messages and notices after retry lookup, before writes", () => {
+      const { s } = create();
+      const maxBytes = MAX_INPUT_ENCODED_BYTES;
+      const input = { kind: "participant_message" as const, channelId: "c1", senderId: "ana", itemId: "same", text: "é".repeat(maxBytes / 2 - 1) };
+      const receipt = ok(s.acceptItem(input));
+      const before = snap(s);
+      expect(ok(s.acceptItem(input, 1))).toEqual({ ...receipt, duplicate: true });
+      const text = '"' + "\n".repeat(maxBytes / 2 - 1);
+      for (const result of [msg(s, text), notice(s, text), s.acceptItem({
+        kind: "external_notice", channelId: "c1", senderId: "host", itemId: "external", inheritedPolicyNames: [], text,
+      }), s.acceptItem({ ...input, itemId: "mixed", text, parts: [
+        { type: "text", text: text.slice(0, -2) }, { type: "attachment", id: "missing" }, { type: "text", text: "\n" },
+      ] })]) {
+        expect(result).toMatchObject({ ok: false, error: { code: "input_too_large", maxBytes, actualBytes: maxBytes + 2, message: expect.stringContaining("file attachment") } });
+      }
+      expect(snap(s)).toEqual(before);
+      ok(s.close());
+    });
+
     const contextLimits: ContextLimits = {
       maxInputBytes: MAX_INPUT_ENCODED_BYTES, ...LEGACY_INTAKE_LIMITS,
       maxPolicyBytes: LEGACY_POLICY_BYTES, maxReadBytes: 4096, maxReadRecords: 8, maxSharedCandidates: 5,

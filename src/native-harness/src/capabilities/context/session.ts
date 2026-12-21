@@ -2,7 +2,7 @@ import { intakeLimits, LEGACY_POLICY_BYTES, LEGACY_WINDOW } from "../../util/int
 import { isTimelineTool } from "../../util/timeline-tool-names.ts";
 import type { ContextLimits, InferenceContext, InferenceStorageReads, ContextBuildResult, ContextBudgetMeasurement, ContextCapture, ContextTurnOutcome, ContextRequestSizer, ContextLimitFailure } from "../../contracts/context.ts";
 import { exceededContextBudget } from "../../util/context-budget.ts";
-import { LEGACY_INTAKE_LIMITS, SESSION_INPUT_MAX_BYTES } from "../../contracts/input-limits.ts";
+import { LEGACY_INTAKE_LIMITS, MAX_INPUT_ENCODED_BYTES } from "../../contracts/input-limits.ts";
 import { MAX_WORKER_APPROVAL_BYTES, MAX_WORKER_APPROVALS, type ReadWorkerApprovals, type WorkerApprovalView } from "../../contracts/worker-approvals.ts";
 import type { Message, ToolDefinition } from "../../contracts/loop.ts";
 import type { TimelineEntry } from "../../contracts/storage.ts";
@@ -10,7 +10,7 @@ import { buildContext } from "./build.ts";
 import { composeSystemPrompt } from "./load-instructions.ts";
 
 export const CONTEXT_LIMITS: ContextLimits = {
-  maxInputBytes: SESSION_INPUT_MAX_BYTES, ...LEGACY_INTAKE_LIMITS,
+  maxInputBytes: MAX_INPUT_ENCODED_BYTES, ...LEGACY_INTAKE_LIMITS,
   maxPolicyBytes: LEGACY_POLICY_BYTES, maxReadBytes: LEGACY_POLICY_BYTES, maxReadRecords: 64, maxSharedCandidates: 128,
   ...LEGACY_WINDOW,
 };

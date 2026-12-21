@@ -1,3 +1,4 @@
+import { MAX_INPUT_ENCODED_BYTES as maxBytes } from "../src/contracts/input-limits.ts";
 import { expect, spyOn, test } from "bun:test";
 import { buildContext, buildSharedContext } from "../src/capabilities/context/build.ts";
 import { bindModelAttempt } from "../src/capabilities/model/attempt.ts";
@@ -107,7 +108,7 @@ test("admission rejects oversized UTF-8 without records and the take leaves a bo
   }) });
   const input = { channelId: "a", participantId: "alice" };
   const before = session.snapshot();
-  expect(session.agent.send({ ...input, text: "é".repeat(4097) })).toMatchObject({ accepted: false, code: "invalid_input" });
+  expect(session.agent.send({ ...input, text: "é".repeat(maxBytes / 2) })).toMatchObject({ accepted: false, code: "input_too_large", maxBytes, actualBytes: maxBytes + 2 });
   expect(session.snapshot()).toEqual(before);
   const ended = new Promise<void>(resolve => {
     const stop = session.subscribe(({ event }) => { if (event.type === "turn_ended") { stop(); resolve(); } });

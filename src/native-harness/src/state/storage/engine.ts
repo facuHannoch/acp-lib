@@ -15,7 +15,7 @@ import type { ReminderTables } from "./reminder-tables.ts";
 import { searchTimeline, readMessageWindow } from "./retrieval.ts";
 import type { InspectionEntry } from "../../contracts/inspection.ts";
 import type { ContextTurnOutcome } from "../../contracts/context.ts";
-import { LEGACY_INTAKE_LIMITS, type IntakeLimit } from "../../contracts/input-limits.ts";
+import { MAX_INPUT_ENCODED_BYTES, LEGACY_INTAKE_LIMITS, type IntakeLimit } from "../../contracts/input-limits.ts";
 import type { OperatorStorageReads } from "../../contracts/operator-controls.ts";
 import type { ModelCallSummary } from "../../contracts/model-execution.ts";
 import type { ManagedConfig } from "../../contracts/config-permissions.ts";
@@ -116,7 +116,15 @@ export class Fail extends Error {
   constructor(readonly code: Exclude<StorageErrorCode, "input_too_large">, message: string) { super(message); }
 }
 const fail = (code: Exclude<StorageErrorCode, "input_too_large">, message: string): never => { throw new Fail(code, message); };
+class InputTooLarge extends Error {
+  constructor(readonly maxBytes: number, readonly actualBytes: number) {
+    super(`Input exceeds the ${maxBytes}-byte encoded text limit. Send larger content as a file attachment.`);
+  }
+}
 export function failure<T>(error: unknown): StorageResult<T> {
+  if (error instanceof InputTooLarge) return { ok: false, error: {
+    code: "input_too_large", message: error.message, maxBytes: error.maxBytes, actualBytes: error.actualBytes,
+  } };
   return { ok: false, error: error instanceof Fail ? { code: error.code, message: error.message }
     : { code: "storage_failure", message: String(error) } };
 }
@@ -534,7 +542,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
     }
     if (changed.length) tables.setModelState(state, changed);
   };
-  const accept = (meta: Meta, input: AcceptItem, maxInputBytes?: number, options?: { imageInput?: boolean }) => {
+  const accept = (meta: Meta, input: AcceptItem, maxInputBytes = MAX_INPUT_ENCODED_BYTES, options?: { imageInput?: boolean }) => {
       const external = input?.kind === "external_notice";
       if (!external && input?.parts === undefined) requireCompatible();
       if (input?.parts !== undefined) {
@@ -560,6 +568,11 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
           return { item: known, duplicate: true };
         }
       }
+      // A retry keeps its receipt even when admission bounds have changed.
+      if (shaped) {
+        const actualBytes = byteLength(JSON.stringify(input.text));
+        if (actualBytes > maxInputBytes) throw new InputTooLarge(maxInputBytes, actualBytes);
+      }
       if (!external && input?.parts !== undefined) requireCompatible();
       if (input?.parts) {
         const attachments = tables.attachments;
@@ -580,8 +593,6 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
         || (input.itemId !== undefined && !text(input.itemId))
         || (notice ? !text(input.sourceChannelId) : input.sourceChannelId !== undefined))
         fail("invalid_input", "Item needs kind, channelId, senderId and text; a notice also needs sourceChannelId");
-      if (maxInputBytes !== undefined && typeof input?.text === "string" && byteLength(input.text) > maxInputBytes)
-        fail("invalid_input", `Input exceeds the ${maxInputBytes}-byte UTF-8 limit`);
       if (external) {
         if (incompatibleViewOnly) fail("incompatible", "Stored policy is not available in the open configuration");
         requireCompatible();
