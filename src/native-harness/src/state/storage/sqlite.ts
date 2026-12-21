@@ -650,7 +650,8 @@ export function createSqliteStorageAdapter(path: string, adapterOptions: { media
         }
         const tables = sqliteTables(db), owner = db;
         const reminderEvents: NonNullable<Parameters<typeof recover>[2]> = [];
-        const intake = options.intake && { ...options.intake };
+        const limit = typeof options.intake === "function" ? options.intake(options.cwd ?? meta.cwd) : options.intake;
+        const intake = limit && { ...limit };
         tables.transaction(() => {
           checkUnattendedGuard(tables, config?.limits?.unattendedTurns);
           refreshReplyIds(owner);

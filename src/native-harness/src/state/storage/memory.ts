@@ -342,7 +342,8 @@ export function createMemoryStorageAdapter(adapterOptions: { mediaRoot?: string 
         }
         const tables = memoryTables(data);
         const reminderEvents: NonNullable<Parameters<typeof recover>[2]> = [];
-        const intake = options.intake && { ...options.intake };
+        const limit = typeof options.intake === "function" ? options.intake(options.cwd ?? data.meta.cwd) : options.intake;
+        const intake = limit && { ...limit };
         tables.transaction(() => {
           checkUnattendedGuard(tables, config?.limits?.unattendedTurns);
           if (referencesCompatible(tables, config)) {
