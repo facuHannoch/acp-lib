@@ -203,3 +203,23 @@ Background requests are unavailable until M5. Edit is M4.
   `bun test --timeout 30000 ./test/native/host.test.ts` passed 35 tests and
   `bun test --timeout 30000 ./test/native/{workspace,functions,context-budget}.test.ts`
   passed 14 tests separately.
+
+## 2026-12-21 14:55 (UTC-3) · cod2 · M4 edit
+
+Rebased onto 577ea0ef. Edit now resolves paths through links before the
+outside-workspace decision, asks once with a bounded unified diff, then
+rechecks under a per-path lock. Replacements are ordered, preserve mode and
+line endings, and use a flushed sibling file and one rename. A changed
+approval target fails stale. The spec makes the 0047 fallback rule explicit.
+The assembly in src/index.ts stays with the other built-ins so sizing, offer,
+policy checks and paired results use the same turn state. File operations and
+matching live in the adapter and edit capability.
+
+- Both projects passed `bun run typecheck`. Diff checks passed.
+- Harness `bun test --timeout 30000 ./test/{edit-tool,edit-protocol,shell-tool,shell-protocol,result-store,approval-gate,approval-protocol,config-policy,boundaries,development-cli,workspace-protocol,session-intake,tools-catalog,tools-protocol}.test.ts` passed 126 tests, including AC8 and path permissions in AC9.
+- Root acp-client `bun test --timeout 30000 ./test/native/{context-budget,workspace,functions,host}.test.ts` passed 49 tests.
+- On 61f80f3a some stdio cases hit the two-second client deadline during
+  session/create or channel/push. The unchanged deadlines passed on the final
+  run. The root context-budget regression reproduced on that base without
+  shell M4 and passed after cod1's 577ea0ef fix. The scripted agents-even
+  scenario remains part of M6.
