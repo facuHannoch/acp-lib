@@ -285,3 +285,9 @@ their static tools; custom callers get open-known tools only.
   position on receipts could bound this without hiding older inputs.
 - Coordinator owns the README, BUSINESS_RULES and WORK updates in
   cod1-m5-docs-84076b6e.patch. Hub acceptance remains pending release.
+
+## 2026-12-21 (UTC-3) · harneus-b · RP decision on tools counted at open
+
+RP decision: keep revision 6. Only tools known at open count toward the take
+allowance; MCP and turn-time tools don't, and an overflow fails with
+`context_limit`. The two-phase open is not pursued.

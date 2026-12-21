@@ -365,3 +365,9 @@ Both typechecks and diff checks passed. Harness
 `bun test --timeout 30000 ./test/{storage-sqlite,workspace-storage,workspace-protocol,config-policy,session-file,attachment-tables,web-usage-storage,boundaries,protocol,suspension,shell-protocol}.test.ts`
 passed 130 tests. The three previously timed-out root native checkpoint
 cases passed together with unchanged deadlines.
+
+## 2026-12-21 (UTC-3) · harneus-b · RP decision on deny fallback
+
+RP decision: a policy whose fallback is deny still offers `shell` and `edit` with
+approval. Only a named `tools.shell` / `tools.edit` entry of `deny` hides them,
+as decision 0047 and BUSINESS_RULES state. No change.
