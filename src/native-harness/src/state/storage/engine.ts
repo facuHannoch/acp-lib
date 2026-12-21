@@ -172,7 +172,9 @@ function checkMessage(message: unknown): Stored {
         || Object.keys(outcome).some(key => !["status", "code", "reference"].includes(key)) || (outcome.code !== undefined && !text(outcome.code))
         || (reference !== undefined && (!reference || typeof reference !== "object" || !text(reference.resultId) || !Number.isSafeInteger(reference.bytes) || reference.bytes < 0
           || !["temporary", "durable"].includes(reference.retention) || (reference.expiresAt !== undefined && !text(reference.expiresAt))
-          || Object.keys(reference).some(key => !["resultId", "bytes", "retention", "expiresAt"].includes(key)))))
+          || (reference.source !== undefined && reference.source !== "host" && reference.source !== "harness")
+          || (reference.source === "harness" && (reference.retention !== "durable" || !Number.isFinite(Date.parse(reference.expiresAt))))
+          || Object.keys(reference).some(key => !["resultId", "bytes", "retention", "expiresAt", "source"].includes(key)))))
         fail("invalid_input", "Invalid tool outcome");
     }
   } else if (m.role === "assistant") {
