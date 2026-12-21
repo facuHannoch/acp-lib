@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
+import type { ShellResultToolDefinition } from "../src/contracts/tools.ts";
 import type { ModelRequest } from "../src/contracts/model-execution.ts";
 import { openAICompatibleAttempt, openRouterAttempt } from "../src/capabilities/model/openrouter-stream.ts";
 import { scriptedAttempt } from "../src/capabilities/model/scripted.ts";
 import { createHash } from "node:crypto";
 
 test("the frozen sizing ratio survives cloning and stays out of provider bodies and captures", async () => {
-  const base: ModelRequest = { messages: [{ role: "user", content: "café" }], tools: [],
+  const tools: ShellResultToolDefinition[] = (["shell", "read_tool_result"] as const).map(name =>
+    ({ name, description: name, parameters: { type: "object" }, keepLatestWhole: true }));
+  const base: ModelRequest = { messages: [{ role: "user", content: "café" }],
+    tools: tools.map(({ keepLatestWhole, ...definition }) => definition),
     contextBudget: { contextWindowTokens: 16384 } };
   const cloned = structuredClone<ModelRequest>({ ...base, bytesPerToken: 3.75 });
   expect(cloned.bytesPerToken).toBe(3.75);
@@ -18,9 +22,11 @@ test("the frozen sizing ratio survives cloning and stays out of provider bodies 
   for (const attempt of [openRouterAttempt("secret", "model", fetcher, capture),
     openAICompatibleAttempt("https://fixture.invalid", "model", undefined, fetcher, capture)]) {
     wire.length = captures.length = 0;
-    for (const request of [base, cloned])
+    for (const request of [base, cloned, { ...cloned, tools }])
       expect((await Array.fromAsync(attempt(request, new AbortController().signal))).at(-1)?.type).toBe("response");
-    expect(wire).toHaveLength(2);
+    expect(wire).toHaveLength(3);
+    expect(wire[2]).toBe(wire[0]);
+    expect(JSON.parse(wire[2]!).tools.map((tool: { function: unknown }) => tool.function)).toEqual(base.tools);
     expect(wire[1]).toBe(wire[0]);
     expect(wire[1]).not.toContain("bytesPerToken");
     expect(captures).toEqual(wire);

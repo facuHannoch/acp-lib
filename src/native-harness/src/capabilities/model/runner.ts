@@ -67,7 +67,7 @@ export interface RunModelCallOptions {
   started?: (callId: string) => void;
 }
 /** Run one frozen request; only commitResponse can produce a dispatchable answer. */
-export async function runModelCall(options: RunModelCallOptions): Promise<{ response: ModelResponse; messageId: string; entry: TimelineEntry; revision: number }> {
+export async function runModelCall(options: RunModelCallOptions): Promise<{ response: ModelResponse; messageId: string; entry: TimelineEntry; revision: number; inputTokens?: number }> {
   const settings = { ...MODEL_EXECUTION_DEFAULTS, ...options.settings };
   const request = structuredClone(options.request);
   const call = take(options.store.startCall(options.turnId, options.itemIds));
@@ -93,6 +93,9 @@ export async function runModelCall(options: RunModelCallOptions): Promise<{ resp
     options.signal?.addEventListener("abort", abort, { once: true });
     if (options.signal?.aborted) abort();
     const timer = setTimeout(() => { controller.abort(); cancel("timeout"); }, Math.max(0, deadline - Date.now()));
+    // A failed attempt's usage is accounting evidence only. Calibration
+    // belongs to the attempt whose response was successfully committed.
+    let inputTokens: number | undefined;
     let terminal: ModelAttemptEvent | undefined;
     let cancellation: "timeout" | "interrupted" | undefined;
     try {
@@ -109,7 +112,10 @@ export async function runModelCall(options: RunModelCallOptions): Promise<{ resp
         } else if (event.type === "seen" || event.type === "text_delta" && event.text.length) {
           const result = options.store.confirm(call.callId, attempt.attemptId, "seen"); const items = take(result); if (result.ok && items.length) options.receipt?.("seen", items, result.revision);
           if (event.type === "text_delta") { output = true; options.delta?.({ messageId: call.messageId, text: event.text }); }
-        } else if (event.type === "usage") take(options.store.recordUsage(call.callId, attempt.attemptId, event.usage));
+        } else if (event.type === "usage") {
+          take(options.store.recordUsage(call.callId, attempt.attemptId, event.usage));
+          inputTokens = event.usage.inputTokens ?? inputTokens;
+        }
       }
     } catch (error) { if (error instanceof ModelStorageError) throw error; terminal = { type: "failure", kind: "provider", message: "Model attempt failed unexpectedly" }; }
     finally { clearTimeout(timer); options.signal?.removeEventListener("abort", abort); controller.abort(); }
@@ -131,7 +137,7 @@ export async function runModelCall(options: RunModelCallOptions): Promise<{ resp
       const committed = options.store.commitResponse(call.callId, attempt.attemptId, terminal.response, terminal.providerRequestId);
       const entry = take(committed);
       if (!committed.ok) throw new ModelStorageError(committed.error.message);
-      return { response: terminal.response, messageId: call.messageId, entry, revision: committed.revision };
+      return { response: terminal.response, messageId: call.messageId, entry, revision: committed.revision, ...(inputTokens === undefined ? {} : { inputTokens }) };
     }
     if (terminal?.type === "failure" && terminal.providerRequestId) take(options.store.recordProviderRequestId(call.callId, attempt.attemptId, terminal.providerRequestId));
     const failure = terminal?.type === "failure" ? terminal.kind : "incomplete";

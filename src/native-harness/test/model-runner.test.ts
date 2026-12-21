@@ -115,3 +115,13 @@ test("scripted and OpenRouter attempt adapters run through the commit boundary",
     attempt: () => openRouterAttempt("fake", "model", fetcher), delta: event => deltas.push(event.text) });
   expect(provider.response.content).toBe("provider"); expect(deltas).toEqual(["provider"]); expect(second.records).toContain("commit");
 });
+
+test("calibration sees only usage from the committed attempt", async () => {
+  for (const inputTokens of [undefined, 312]) {
+    const h = harness([
+      [{ type: "usage", usage: { inputTokens: 77 } }, { type: "failure", kind: "transient", message: "retry" }],
+      [{ type: "usage", usage: { inputTokens } }, { type: "response", response: success }],
+    ]);
+    expect((await h.run()).inputTokens).toBe(inputTokens);
+  }
+});

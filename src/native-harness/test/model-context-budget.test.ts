@@ -77,7 +77,7 @@ test("configured builder distinguishes required storage overflow and preserves a
   expect(built).toMatchObject({ ok: true });
   expect(captured?.context.messages).toContainEqual({ role: "tool", callId: "s", content: sibling });
   expect(captured?.omitted.local).toBe(1);
-  expect(captured?.budget).toMatchObject({ estimator: "chat-completions-utf8-v1", toolDefinitionBytes: 0, maxRequestBytes: 6000 });
+  expect(captured?.budget).toMatchObject({ estimator: "chat-completions-utf8-v2", bytesPerToken: 4, toolDefinitionBytes: 0, maxRequestBytes: 6000 });
 });
 
 test("live worker approval context is scoped, optional and excluded from context capture", async () => {

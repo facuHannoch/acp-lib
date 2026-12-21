@@ -1,3 +1,4 @@
+import { chatTools } from "./chat-request.ts";
 import type { Model } from "../../contracts/loop.ts";
 
 /** Non-streaming adapter. Opaque assistant fields stay with OpenRouter. */
@@ -18,7 +19,7 @@ export function openRouter(apiKey: string, model: string, onRequest?: (body: str
           };
           return message;
         }),
-        ...(tools.length ? { tools: tools.map((tool) => ({ type: "function", function: tool })) } : {}),
+        ...(tools.length ? { tools: chatTools(tools) } : {}),
       });
     onRequest?.(body);
     let response: Response;

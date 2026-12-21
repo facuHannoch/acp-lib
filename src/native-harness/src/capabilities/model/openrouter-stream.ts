@@ -99,7 +99,7 @@ function chatAttempt(apiKey: string | undefined, model: string, fetcher: typeof 
       if (images.size && !vision!.supported) throw new VisionInputError("unsupported_image", "The configured model does not support image input", [...images.keys()]);
       const metadata = vision && ((id: string) => references.get(id));
       if (profile) {
-        budget = chatRequestSizer(model, compatible, profile, metadata)(request.tools)(request.messages);
+        budget = chatRequestSizer(model, compatible, profile, metadata, request.bytesPerToken)(request.tools)(request.messages);
         const contextFailure = exceededContextBudget(budget);
         if (contextFailure) {
           yield { type: "failure", kind: "invalid_request", message: "Request exceeds the configured context budget", contextFailure };

@@ -1,5 +1,5 @@
 import type { AttachmentMetadata } from "../../contracts/attachments.ts";
-import type { ContextRequestSizer } from "../../contracts/context.ts";
+import { BYTES_PER_TOKEN, MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN, REQUEST_ESTIMATOR, type ContextRequestSizer } from "../../contracts/context.ts";
 import type { ModelContextBudget } from "../../contracts/config-permissions.ts";
 import type { Message, ToolDefinition } from "../../contracts/loop.ts";
 import { imageDataPrefix, projectVisionParts, type AttachmentLookup } from "../attachments/vision.ts";
@@ -19,13 +19,18 @@ function wireMessage(message: Message, compatible: boolean, metadata?: Attachmen
   return { role: "user", content: attribution ? [{ type: "text", text: attribution }, ...content] : content };
 }
 
+/** Retention is local context policy, never a provider schema field. */
+export function chatTools(tools: readonly ToolDefinition[]) {
+  return tools.map(({ keepLatestWhole: _local, ...definition }) => ({ type: "function", function: definition }));
+}
+
 /** Render the fixed fields only once, so fitting optional history does not
  * repeatedly serialize a large tool catalog. */
 export function prepareChatRequest(model: string, compatible: boolean, tools: readonly ToolDefinition[], maxOutputTokens?: number) {
   const fixed = JSON.stringify({ model, stream: true, stream_options: { include_usage: true },
     ...(maxOutputTokens === undefined ? {} : compatible ? { max_completion_tokens: maxOutputTokens } : { max_tokens: maxOutputTokens }) });
   const prefix = fixed.slice(0, -1) + ',"messages":';
-  const offer = tools.length ? JSON.stringify(tools.map(tool => ({ type: "function", function: tool }))) : "";
+  const offer = tools.length ? JSON.stringify(chatTools(tools)) : "";
   const suffix = (offer ? ',"tools":' + offer + (compatible ? ',"tool_choice":"auto"' : "") : "") + "}";
   return {
     messages: (messages: readonly Message[], metadata?: AttachmentLookup, imageUrl?: ImageUrl) =>
@@ -37,7 +42,9 @@ export function prepareChatRequest(model: string, compatible: boolean, tools: re
 }
 
 export function chatRequestSizer(model: string, compatible: boolean, profile: ModelContextBudget,
-  metadata?: AttachmentLookup): ContextRequestSizer {
+  metadata?: AttachmentLookup, bytesPerToken = BYTES_PER_TOKEN): ContextRequestSizer {
+  if (!Number.isFinite(bytesPerToken) || bytesPerToken < MIN_BYTES_PER_TOKEN || bytesPerToken > MAX_BYTES_PER_TOKEN)
+    throw new RangeError("Invalid bytes per token");
   const effective = effectiveContextBudget(profile);
   return tools => {
     const wire = prepareChatRequest(model, compatible, tools, profile.maxOutputTokens);
@@ -55,8 +62,8 @@ export function chatRequestSizer(model: string, compatible: boolean, profile: Mo
         return "";
       });
       const textBytes = wire.fixedBytes + Buffer.byteLength(projected);
-      return { estimator: "chat-completions-utf8-v1", ...effective, toolDefinitionBytes: wire.toolDefinitionBytes,
-        estimatedInputTokens: textBytes + imageCount * 4096, requestBytes: textBytes + imageBytes };
+      return { estimator: REQUEST_ESTIMATOR, bytesPerToken, ...effective, toolDefinitionBytes: wire.toolDefinitionBytes,
+        estimatedInputTokens: Math.ceil(textBytes / bytesPerToken) + imageCount * 4096, requestBytes: textBytes + imageBytes };
     };
   };
 }
