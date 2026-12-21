@@ -140,3 +140,36 @@ test("a 100-step multi-routine catch-up never consults the admission clock", () 
     } finally { clock.mockRestore(); }
   } finally { store.close(); }
 });
+
+for (const kind of ["memory", "sqlite"] as const) test(`${kind}: recovery, routine fire and take share the open's byte allowance`, () => {
+  const home = mkdtempSync(join(tmpdir(), "routine-intake-"));
+  const adapter = kind === "memory" ? createMemoryStorageAdapter() : createSqliteStorageAdapter(join(home, "session"));
+  const options = { identity, config: { ...config, limits: { unattendedTurns: 1 } } };
+  const intake = { maxTakenTextBytes: 10_000, maxTakenItems: 16 };
+  let store = take(adapter.open({ ...options, mode: "create" }));
+  try {
+    take(store.createChannel({ channelId: "a" }));
+    const notice = (itemId: string, text: string) => take(store.acceptItem({
+      kind: "external_notice", inheritedPolicyNames: [], channelId: "a", senderId: "host", itemId, text,
+    }));
+    notice("spend", "one");
+    const turn = take(store.beginTurn("a"))!;
+    take(store.finishTurn(turn.turn.turnId, { status: "interrupted", reason: "test" }));
+    take(store.changeReminder({ op: "create", reminderId: "r", changeId: 1, payload: {
+      channel: "a", text: "tick", acceptedAt: new Date(now).toISOString(),
+      schedule: { every: 600_000, count: 1 }, expiresAfter: null,
+    } }, now));
+    notice("queue", "é".repeat(2500));
+    take(store.acceptItem({ kind: "participant_message", channelId: "a", senderId: "u", itemId: "reset", text: "x".repeat(5000) }));
+    expect(take(store.reminderWake()).nextDueAt).toBeNull();
+    expect(take(store.readReadyChannels()).channels).toEqual([]);
+    expect(take(store.fireDueReminders(now + 600_000))).toEqual([]);
+    take(store.close());
+    store = take(adapter.open({ ...options, mode: "open", intake }));
+    intake.maxTakenTextBytes = 1;
+    expect(take(store.reminderWake()).nextDueAt).toBe(new Date(now + 600_000).toISOString());
+    expect(take(store.readReadyChannels()).channels).toEqual(["a"]);
+    expect(take(store.fireDueReminders(now + 600_000)).some(({ event }) => event.type === "reminder_fired")).toBe(true);
+    expect(take(store.beginTurn("a"))!.items.map(item => item.itemId)).toEqual(["queue", "reset"]);
+  } finally { store.close(); rmSync(home, { recursive: true, force: true }); }
+});

@@ -2,6 +2,7 @@ import { isRoutine } from "./routine-row.ts";
 import type { Reminder, ReminderArchiveState } from "../../contracts/reminders.ts";
 import type { StorageSnapshot } from "../../contracts/storage.ts";
 import { normalizeReminderSchedule, reminderInstant } from "../../util/reminder-schedule.ts";
+import { LEGACY_INTAKE_LIMITS } from "../../contracts/input-limits.ts";
 import { Fail, initialIntakeHasParticipant } from "./engine.ts";
 
 const bad = (): never => { throw new Fail("invalid_archive", "Invalid archived reminder state"); };
@@ -100,5 +101,5 @@ export function validateReminderArchive(state: ReminderArchiveState | undefined,
 function hasRunnableParticipant(snapshot: StorageSnapshot, channel: string): boolean {
   const items = snapshot.items.filter(item => item.channelId === channel && item.milestone === "received")
     .sort((left, right) => left.acceptedSeq - right.acceptedSeq);
-  return initialIntakeHasParticipant(items);
+  return initialIntakeHasParticipant(items, LEGACY_INTAKE_LIMITS);
 }

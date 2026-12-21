@@ -342,18 +342,19 @@ export function createMemoryStorageAdapter(adapterOptions: { mediaRoot?: string 
         }
         const tables = memoryTables(data);
         const reminderEvents: NonNullable<Parameters<typeof recover>[2]> = [];
+        const intake = options.intake && { ...options.intake };
         tables.transaction(() => {
           checkUnattendedGuard(tables, config?.limits?.unattendedTurns);
           if (referencesCompatible(tables, config)) {
             const denied = options.checkExecution?.();
             if (denied !== undefined) throw new Fail("invalid_config", denied);
-            recover(tables, undefined, reminderEvents, options.cwd);
+            recover(tables, undefined, reminderEvents, options.cwd, intake);
             bindUnattendedGuard(tables, config?.limits?.unattendedTurns);
           }
         });
         owned = true;
         return { ok: true, value: createEngine(tables, identity.compatibilityKey, () => { owned = false; }, config, false, reminderEvents,
-          adapterOptions.mediaRoot ? (records, maxBytes) => readArchiveFiles(adapterOptions.mediaRoot!, records, maxBytes) : undefined), revision: data.meta.revision };
+          adapterOptions.mediaRoot ? (records, maxBytes) => readArchiveFiles(adapterOptions.mediaRoot!, records, maxBytes) : undefined, intake), revision: data.meta.revision };
       } catch (error) { return failure(error); }
     },
     importArchive(raw, options) {

@@ -1,6 +1,5 @@
 import { validCommittedWebUsage, validWebDispatch } from "../../util/web-usage.ts";
 import { resolveRoutineZone } from "../../capabilities/reminders/iana-zones.ts";
-import { SESSION_INTAKE_LIMITS } from "../../util/intake.ts";
 import { advanceRoutine } from "../../capabilities/reminders/routine-advance.ts";
 import { planRoutineEpisode } from "../../capabilities/reminders/routine-occurrence.ts";
 import { createRoutineEvaluator } from "../../capabilities/reminders/routine-schedule.ts";
@@ -16,7 +15,7 @@ import type { ReminderTables } from "./reminder-tables.ts";
 import { searchTimeline, readMessageWindow } from "./retrieval.ts";
 import type { InspectionEntry } from "../../contracts/inspection.ts";
 import type { ContextTurnOutcome } from "../../contracts/context.ts";
-import type { IntakeLimit } from "../../contracts/input-limits.ts";
+import { LEGACY_INTAKE_LIMITS, type IntakeLimit } from "../../contracts/input-limits.ts";
 import type { OperatorStorageReads } from "../../contracts/operator-controls.ts";
 import type { ModelCallSummary } from "../../contracts/model-execution.ts";
 import type { ManagedConfig } from "../../contracts/config-permissions.ts";
@@ -216,17 +215,10 @@ export function readSnapshot(tables: Tables): StorageSnapshot {
   };
 }
 
-/** Reopen recovery, one transaction, executes nothing. `upgrade` (format 2 data,
- * decision 0014) runs first in the same transaction, so a failure leaves the
- * data untouched. Interrupted: every running turn, and every checkpointed turn
- * whose channel is not individually `suspended` (a committed channel suspension
- * and its checkpoint survive, in every lifecycle); a clean session suspension
- * keeps all. A `suspending` channel never committed and returns to `open`. A
- * clean state with nothing to change is left unwritten. */
-export function initialIntakeHasParticipant(items: readonly StoredItem[]) {
-  let bytes = SESSION_INTAKE_LIMITS.maxTakenTextBytes;
+export function initialIntakeHasParticipant(items: readonly StoredItem[], intake: IntakeLimit) {
+  let bytes = intake.maxTakenTextBytes;
   for (const [index, item] of items.entries()) {
-    if (index >= SESSION_INTAKE_LIMITS.maxTakenItems) break;
+    if (index >= intake.maxTakenItems) break;
     bytes -= byteLength(item.text);
     if (bytes < 0 && index > 0) break;
     if (item.kind === "participant_message") return true;
@@ -247,20 +239,27 @@ function advancePriorFormat(tables: Tables, meta: Meta, format: 7 | 8) {
   else meta.formatVersion = Math.max(meta.formatVersion, format);
 }
 
-function routineHeldChannels(tables: Tables, meta: Meta): string[] {
+function routineHeldChannels(tables: Tables, meta: Meta, intake: IntakeLimit): string[] {
   const limit = logicalFormat(tables, meta) >= 8 ? tables.reminders.guardLimit() : undefined;
   if (limit === undefined) return [];
   return tables.channels().filter(({ channelId, lifecycle }) => {
     if (lifecycle !== "open" || tables.reminders.guardSpent(channelId) < limit) return false;
-    return !initialIntakeHasParticipant(tables.pendingItems(channelId, SESSION_INTAKE_LIMITS.maxTakenItems));
+    return !initialIntakeHasParticipant(tables.pendingItems(channelId, intake.maxTakenItems), intake);
   }).map(channel => channel.channelId);
 }
 
-function refreshReminderWake(tables: Tables, meta: Meta) {
-  if (logicalFormat(tables, meta) < 7) return;
+function nextReminderWake(tables: Tables, meta: Meta, intake: IntakeLimit) {
+  return meta.lifecycle === "running"
+    ? tables.reminders.eligible(null, 1, routineHeldChannels(tables, meta, intake))[0]?.reminder.nextRunAt ?? null : null;
+}
+
+function refreshReminderWake(tables: Tables, meta: Meta, intake: IntakeLimit) {
+  if (logicalFormat(tables, meta) < 7) return false;
   const wake = tables.reminders.wake();
-  const nextDueAt = meta.lifecycle === "running" ? tables.reminders.eligible(null, 1, routineHeldChannels(tables, meta))[0]?.reminder.nextRunAt ?? null : null;
-  if (nextDueAt !== wake.nextDueAt) tables.reminders.setWake({ nextDueAt, reminderRevision: wake.reminderRevision + 1 });
+  const nextDueAt = nextReminderWake(tables, meta, intake);
+  if (nextDueAt === wake.nextDueAt) return false;
+  tables.reminders.setWake({ nextDueAt, reminderRevision: wake.reminderRevision + 1 });
+  return true;
 }
 
 /** Called under the adapter's owner transaction before recovery writes. */
@@ -321,11 +320,18 @@ function migrateRoutineZones(tables: Tables, meta: Meta, events: ReminderDeliver
 export function migrateImportedRoutines(tables: Tables) {
   const meta = tables.getMeta();
   if (!migrateRoutineZones(tables, meta, [])) return;
-  refreshReminderWake(tables, meta);
+  refreshReminderWake(tables, meta, LEGACY_INTAKE_LIMITS);
   tables.setMeta({ ...meta, revision: meta.revision + 1 });
 }
 
-export function recover(tables: Tables, upgrade?: () => void, reminderEvents: ReminderDeliveryEvent[] = [], cwd?: string): void {
+/** Reopen recovery, one transaction, executes nothing. `upgrade` (format 2 data,
+ * decision 0014) runs first in the same transaction, so a failure leaves the
+ * data untouched. Interrupted: every running turn, and every checkpointed turn
+ * whose channel is not individually `suspended` (a committed channel suspension
+ * and its checkpoint survive, in every lifecycle); a clean session suspension
+ * keeps all. A `suspending` channel never committed and returns to `open`. A
+ * clean state with nothing to change is left unwritten. */
+export function recover(tables: Tables, upgrade?: () => void, reminderEvents: ReminderDeliveryEvent[] = [], cwd?: string, intake = LEGACY_INTAKE_LIMITS): void {
   tables.transaction(() => {
     if (upgrade) upgrade();
     const meta = tables.getMeta();
@@ -363,7 +369,7 @@ export function recover(tables: Tables, upgrade?: () => void, reminderEvents: Re
     }
     if (meta.formatVersion < 6) { meta.formatVersion = 6; changed = true; }
     changed = migrateRoutineZones(tables, meta, reminderEvents) || changed;
-    refreshReminderWake(tables, meta);
+    changed = refreshReminderWake(tables, meta, intake) || changed;
     if (changed) tables.setMeta({ ...meta, revision: meta.revision + 1 });
   });
 }
@@ -390,7 +396,8 @@ function uncertain(tables: Tables, turn: TurnRow): string[] {
 
 /** The contract over any backend. `ownerKey` is the key passed to this open. */
 export function createEngine(tables: Tables, ownerKey: string, release: () => void, config?: ManagedConfig, incompatibleViewOnly = false, recoveredReminderEvents: ReminderDeliveryEvent[] = [],
-  readFiles?: (records: ReturnType<NonNullable<Tables["attachments"]>["retained"]>, maxBytes: number) => NonNullable<SessionArchive["attachmentState"]>["files"]): SessionStorage {
+  readFiles?: (records: ReturnType<NonNullable<Tables["attachments"]>["retained"]>, maxBytes: number) => NonNullable<SessionArchive["attachmentState"]>["files"],
+  openIntake: IntakeLimit = LEGACY_INTAKE_LIMITS): SessionStorage {
   let closed = false;
   // This is the config validated at open, not the separately mutable saved copy.
   const ownerSnapshot = config === undefined ? undefined : structuredClone(config);
@@ -403,7 +410,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
       return tables.transaction(() => {
         const meta = tables.getMeta(), before = JSON.stringify(meta);
         const value = work(meta);
-        if (!readOnly && JSON.stringify(meta) !== before) refreshReminderWake(tables, meta);
+        if (!readOnly && JSON.stringify(meta) !== before) refreshReminderWake(tables, meta, openIntake);
         if (JSON.stringify(meta) !== before) tables.setMeta(meta);
         // Results never alias rows a backend may keep in memory.
         return { ok: true as const, value: alreadyDetached ? value : structuredClone(value), revision: meta.revision };
@@ -429,11 +436,11 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
   function turnImageBytes(turnId: number | undefined): number {
     return turnId === undefined ? 0 : tables.itemsOfTurn(turnId).reduce((sum, item) => sum + imageBytes(item), 0);
   }
-  function boundaryPending(channelId: string, intake?: IntakeLimit, turnId?: number): StoredItem[] {
-    const already = !intake || turnId === undefined ? [] : tables.contextInputs(turnId, tables.contextPreviousResponse(turnId), intake.maxTakenItems);
-    const slots = intake ? intake.maxTakenItems - already.length : Number.MAX_SAFE_INTEGER;
+  function boundaryPending(channelId: string, intake = openIntake, turnId?: number): StoredItem[] {
+    const already = turnId === undefined ? [] : tables.contextInputs(turnId, tables.contextPreviousResponse(turnId), intake.maxTakenItems);
+    const slots = intake.maxTakenItems - already.length;
     if (slots <= 0) return [];
-    let bytes = intake ? intake.maxTakenTextBytes - already.reduce((sum, row) => sum + (row.textBytes ?? 0), 0) : Number.MAX_SAFE_INTEGER;
+    let bytes = intake.maxTakenTextBytes - already.reduce((sum, row) => sum + (row.textBytes ?? 0), 0);
     let activeImages = turnImageBytes(turnId);
     const selected: StoredItem[] = [];
     for (const item of tables.pendingItems(channelId, slots)) {
@@ -441,7 +448,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
       if (activeImages + images > 40 * 1024 * 1024) break;
       activeImages += images;
       bytes -= byteLength(item.text);
-      // A legacy oversized head advances alone and gets a typed build failure.
+      // An oversized head advances alone and gets a typed build failure.
       if (bytes < 0 && (selected.length || already.length)) break;
       selected.push(item);
       if (bytes < 0) break;
@@ -858,7 +865,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
       if (meta.lifecycle !== "running") return events;
       const firedAt = new Date(wallTime).toISOString();
       const evaluate = createRoutineEvaluator();
-      const held = routineHeldChannels(tables, meta);
+      const held = routineHeldChannels(tables, meta, openIntake);
       for (let attempts = 0; attempts < 100; attempts++) {
         const saved = reminders.eligible(firedAt, 1, held)[0];
         if (!saved) break;
@@ -873,7 +880,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
           }
           const limit = reminders.guardLimit();
           if (limit === undefined || !unattendedAdmission(limit, reminders.guardSpent(channel),
-            boundaryPending(channel, SESSION_INTAKE_LIMITS).some(item => item.kind === "participant_message")).eligible) break;
+            boundaryPending(channel).some(item => item.kind === "participant_message")).eligible) break;
           const grace = saved.defaultedExpiry ? undefined : reminder.expiresAfter;
           const schedule = reminder.remainingCount === undefined ? reminder.schedule
             : { ...reminder.schedule, count: reminder.remainingCount, until: undefined };
@@ -1323,6 +1330,12 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
       if (meta.lifecycle !== "suspended" && !idle) fail("busy", "Export needs an idle or cleanly suspended session");
       // Export the underlying format so imports start without a machine-local binding.
       if (meta.cwd !== undefined) snapshot.session = session({ ...meta, cwd: undefined });
+      // The importer cannot reproduce the exporting host's tool offer. Project
+      // only the copy, keeping the running owner's alarm and revision intact.
+      const portableReminders = () => {
+        const state = reminders.archive();
+        return { ...state, wake: { ...state.wake, nextDueAt: nextReminderWake(tables, meta, LEGACY_INTAKE_LIMITS) } };
+      };
       const webBase = meta.formatVersion === 10 ? tables.web.baseFormat() : undefined;
       if (meta.formatVersion === 10 && ![6, 7, 8, 9].includes(webBase ?? 0)) fail("invalid_archive", "Invalid web base format");
       let archiveFormat = webBase ?? meta.formatVersion;
@@ -1338,7 +1351,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
           if (!readFiles) throw new Fail("attachment_unavailable", "Managed attachment files are unavailable");
           const placeholder = { format: "harness-session", archiveVersion: webBase === undefined ? 8 : 9, exportedAt: now(), snapshot,
             ...(webBase === undefined ? {} : { webState: { baseFormat: 9 } }),
-            ...(base >= 7 ? { reminderState: reminders.archive() } : {}), allocation: { nextTurnId: meta.nextTurnId, nextSeq: meta.revision + 1, nextItemNumber: meta.nextItemNumber },
+            ...(base >= 7 ? { reminderState: portableReminders() } : {}), allocation: { nextTurnId: meta.nextTurnId, nextSeq: meta.revision + 1, nextItemNumber: meta.nextItemNumber },
             attachmentState: { baseFormat: base, files: records.map(record => ({ ...record, bytes: new Uint8Array() })) } };
           const max = 268435456;
           const header = (size: number) => size < 24 ? 1 : size <= 255 ? 2 : size <= 65535 ? 3 : size <= 0xffffffff ? 5 : 9;
@@ -1356,7 +1369,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
       const archive: SessionArchive = { format: "harness-session", archiveVersion: webState ? 9 : attachmentState ? 8 : archiveFormat >= 8 ? 7 : archiveFormat === 7 ? 6 : 5, exportedAt: now(), snapshot,
         ...(webState ? { webState } : {}),
         ...(attachmentState ? { attachmentState } : {}),
-        ...(archiveFormat >= 7 ? { reminderState: reminders.archive() } : {}),
+        ...(archiveFormat >= 7 ? { reminderState: portableReminders() } : {}),
         allocation: { nextTurnId: meta.nextTurnId, nextSeq: meta.revision + 1, nextItemNumber: meta.nextItemNumber } };
       return archive;
     }, false, true),

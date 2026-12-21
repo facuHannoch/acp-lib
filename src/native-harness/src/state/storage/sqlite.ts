@@ -650,6 +650,7 @@ export function createSqliteStorageAdapter(path: string, adapterOptions: { media
         }
         const tables = sqliteTables(db), owner = db;
         const reminderEvents: NonNullable<Parameters<typeof recover>[2]> = [];
+        const intake = options.intake && { ...options.intake };
         tables.transaction(() => {
           checkUnattendedGuard(tables, config?.limits?.unattendedTurns);
           refreshReplyIds(owner);
@@ -661,13 +662,13 @@ export function createSqliteStorageAdapter(path: string, adapterOptions: { media
           }
           if (meta.formatVersion >= 4 && meta.formatVersion < 6 && compatible) addExternalSource(owner);
           if (compatible)
-            recover(tables, meta.formatVersion < 4 ? () => { if (meta.formatVersion === 2) upgradeFromFormat2(owner); upgradeFromFormat3(owner); addExternalSource(owner); } : undefined, reminderEvents, options.cwd);
+            recover(tables, meta.formatVersion < 4 ? () => { if (meta.formatVersion === 2) upgradeFromFormat2(owner); upgradeFromFormat3(owner); addExternalSource(owner); } : undefined, reminderEvents, options.cwd, intake);
           if (compatible) bindUnattendedGuard(tables, config?.limits?.unattendedTurns);
           if (tables.getMeta().formatVersion >= 6) installContextPolicyIndex(owner);
           refreshRetrieval(owner, tables.entries);
         });
         return { ok: true, value: createEngine(tables, identity.compatibilityKey, () => { tables.dispose(); owner.close(true); }, config, false, reminderEvents,
-          (records, maxBytes) => readArchiveFiles(adapterOptions.mediaRoot ?? `${path}.media`, records, maxBytes)), revision: tables.getMeta().revision };
+          (records, maxBytes) => readArchiveFiles(adapterOptions.mediaRoot ?? `${path}.media`, records, maxBytes), intake), revision: tables.getMeta().revision };
       } catch (error) {
         try { db?.close(); } catch { /* The original failure is the one to report. */ }
         const code = (error as { code?: string }).code;
