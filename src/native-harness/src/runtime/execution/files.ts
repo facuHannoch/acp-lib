@@ -83,6 +83,11 @@ export const fileOperations: Pick<ExecutionPort, "realpath" | "read" | "writeAto
         if (await canonical(path, signal) !== path) return stale;
         signal.throwIfAborted();
         await rename(temp, path);
+        // The rename already committed. Some filesystems reject directory sync.
+        try {
+          const directory = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY);
+          try { await directory.sync(); } finally { await directory.close(); }
+        } catch {}
         return { ok: true, value: undefined };
       } finally { await unlink(temp).catch(() => {}); }
     } catch (error) { signal.throwIfAborted(); return failure(error); }
