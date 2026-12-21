@@ -165,7 +165,8 @@ for (const secure of [false, true]) test(`Exa operations use the verified ${secu
     await service.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
-});
+  // Four harness processes plus direct transport checks take several seconds.
+}, 30_000);
 
 test("invalid startup mode disables web entry-locally in standalone and stdio", async () => {
   const { openDevelopment } = await import("../src/interfaces/cli/development.ts");
