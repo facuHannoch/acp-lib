@@ -110,3 +110,14 @@ test("a transient retry reserves the next record and keeps the boundary inputs",
     ]);
   } finally { harness.close(); }
 });
+
+test("scripted context rejection is an explicit invalid request without output", async () => {
+  const failure = { kind: "invalid_request", message: "overflow", contextFailure: { limit: "provider_context" } };
+  const scenario = parse(model({ failure }));
+  const events = await Array.fromAsync(scenarioAttempt(scenario, "a", 0)({ messages: [], tools: [] }, new AbortController().signal));
+  expect(events.at(-1)).toEqual({ type: "failure", ...failure });
+  for (const value of [{ failure, chunks: [{ afterMs: 0, text: "draft" }] },
+    { failure: { ...failure, kind: "transient" } }, { failure: { ...failure, contextFailure: { limit: "input" } } },
+    { failure: { ...failure, contextFailure: { limit: "provider_context", extra: 1 } } }])
+    expect(() => parse(model(value))).toThrow("sample.jsonl:2:");
+});

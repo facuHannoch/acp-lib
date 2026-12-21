@@ -76,6 +76,9 @@ export function sessionRequestSizing(model: string, compatible: boolean, profile
   const sizeRequest: ContextRequestSizer = tools => chatRequestSizer(model, compatible, profile, metadata, ratio)(tools);
   return {
     sizeRequest,
+    rejected(requestBytes: number) {
+      ratio = Math.max(MIN_BYTES_PER_TOKEN, Math.min(ratio, requestBytes / profile.contextWindowTokens));
+    },
     calibrate(messages: readonly Message[], requestBytes: number, inputTokens?: number) {
       if (!inputTokens || messages.some(message => message.role === "user" && message.parts?.some(part =>
         part.type === "attachment" && metadata(part.id)?.mediaType.startsWith("image/")))) return;

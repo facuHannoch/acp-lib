@@ -70,10 +70,18 @@ function model(raw: Record<string, unknown>): ScenarioModelRecord {
     if (raw.wait !== "cancel") throw new Error("wait must be cancel");
     return { ...common, wait: raw.wait };
   }
-  const failure = object(raw.failure); fields(failure, ["kind", "message"]);
+  const failure = object(raw.failure); fields(failure, ["kind", "message", "contextFailure"]);
   const kind = failure.kind;
   if (kind !== "transient" && kind !== "provider" && kind !== "invalid_request" && kind !== "invalid_config") throw new Error("Unknown failure kind");
-  return { ...common, failure: { kind, message: text(failure.message, "failure.message") } };
+  const message = text(failure.message, "failure.message");
+  if (failure.contextFailure !== undefined) {
+    const detail = object(failure.contextFailure);
+    fields(detail, ["limit"]);
+    if (kind !== "invalid_request" || detail.limit !== "provider_context" || chunks.length)
+      throw new Error("Expected provider_context on invalid_request without output");
+    return { ...common, failure: { kind, message, contextFailure: { limit: "provider_context" } } };
+  }
+  return { ...common, failure: { kind, message } };
 }
 
 export function parseScenario(bytes: Uint8Array, path = "<scenario>"): LoadedScenario {

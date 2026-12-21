@@ -72,3 +72,16 @@ test("adapter token preflight honors a frozen ratio without changing the wire", 
   expect((await run(4)).at(-1)?.type).toBe("response");
   expect(sent).toBe(1);
 });
+
+test("overflow lowers only future builds against the full model window", () => {
+  const sizing = sessionRequestSizing("fixture", false, { contextWindowTokens: 16000 }, () => undefined);
+  const frozen = sizing.sizeRequest([]);
+  const next = () => sizing.sizeRequest([])([]);
+  sizing.rejected(52000);
+  expect(next()).toMatchObject({ bytesPerToken: 3.25 });
+  sizing.rejected(61000);
+  expect(next()).toMatchObject({ bytesPerToken: 3.25 });
+  sizing.rejected(12000);
+  expect(next()).toMatchObject({ bytesPerToken: 2 });
+  expect(frozen([])).toMatchObject({ bytesPerToken: 4 });
+});
