@@ -169,8 +169,9 @@ Reuse the shared policy, approval, dispatch, and result lifecycle. Use the
 [web tools](../../web-tools/0001-DESIGN/SPEC.md) as a reference for checked
 registration. Validate availability and the resolved arguments before approval.
 Pair unavailable or malformed calls with a rejection before prompting or
-starting a process. The approval request carries `command`, `cwd`,
-`outsideWorkspace` and, for `edit`, `diff` (at most 16 KiB, marked when cut).
+starting a process. Shell approvals include `command`, `cwd`, `background`
+and the effective `timeoutMs` (null for no per-call deadline). Edit approvals
+include `outsideWorkspace` and `diff` (at most 16 KiB, marked when cut).
 If approval is required, show the exact command and working
 directory. Recheck availability at dispatch, execute the approved arguments,
 and record the call and paired outcome through the existing tool lifecycle.
@@ -313,7 +314,7 @@ disconnect. A conditional idle stop reports busy while a job is active.
 Explicit stop and process replacement fence launches immediately, cancel
 all live jobs, and wait for cleanup before releasing storage. An abrupt loss
 of the owning process closes a private pipe to a watcher that terminates the
-background process group. Unfinished records on reopen remain uncertain.
+owned process group for foreground and background calls. Unfinished records on reopen remain uncertain.
 
 Channel retirement cancels that channel's jobs after the retirement commits.
 Terminal records remain local to the session. A retired channel receives no
