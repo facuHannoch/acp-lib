@@ -31,13 +31,15 @@ export function sqliteAttachmentTables(db: Database) {
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS attachment_items_by_item ON attachment_items(item_id);`);
     const row = query<{ value: string }, []>("SELECT value FROM meta WHERE key='formatVersion'").get();
-    const format = Number(row?.value);
+    const workspace = Number(row?.value) === 11;
+    const format = workspace ? Number(query<{ base: number }, []>("SELECT base FROM workspace WHERE id=1").get()?.base) : Number(row?.value);
     if (!Number.isSafeInteger(format) || format < 6 || format > 10) throw new Error("Unsupported session format");
     const prior = format === 10 ? Number(query<{ value: string }, []>("SELECT value FROM meta WHERE key='webBaseFormat'").get()?.value) : format;
     if (prior < 9) {
       if (![6, 7, 8].includes(prior)) throw new Error("Invalid attachment base format");
       query("INSERT INTO meta (key,value) VALUES ('attachmentBaseFormat', ?)").run(String(prior));
       if (format === 10) query("UPDATE meta SET value='9' WHERE key='webBaseFormat'").run();
+      else if (workspace) query("UPDATE workspace SET base=9 WHERE id=1").run();
       else query("UPDATE meta SET value='9' WHERE key='formatVersion'").run();
     }
   };

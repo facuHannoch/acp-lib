@@ -1,3 +1,4 @@
+import { isWorkspacePath } from "../../util/workspace.ts";
 import { sqliteWebTables } from "./web-tables.ts";
 import { bindUnattendedGuard, checkUnattendedGuard } from "./engine.ts";
 import { sqliteReminderTables } from "./sqlite-reminders.ts";
@@ -457,9 +458,25 @@ function sqliteTables(db: Database): Tables & { dispose(): void } {
     getMeta() {
       const meta: Row = {};
       for (const row of s.meta.all(...KEYS)) meta[row.key] = NUMERIC.includes(row.key) ? Number(row.value) : row.value;
+      // Peel off the local layer before validating or advancing web, attachment
+      // and reminder versions. Older readers see 11 and refuse the database.
+      if (meta.formatVersion === 11) {
+        const binding = db.query<{ cwd: string; base: number }, []>("SELECT cwd, base FROM workspace WHERE id=1").get();
+        if (!binding || !isWorkspacePath(binding.cwd) || ![6, 7, 8, 9, 10].includes(binding.base))
+          throw new Fail("incompatible", "Invalid workspace binding");
+        meta.cwd = binding.cwd;
+        meta.formatVersion = binding.base;
+      }
       return meta as Meta;
     },
-    setMeta(meta) { for (const key of KEYS) s.setMeta.run(key, String(meta[key])); },
+    setMeta(meta) {
+      if (meta.cwd !== undefined) {
+        db.exec("CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY CHECK(id=1), cwd TEXT NOT NULL, base INTEGER NOT NULL)");
+        db.query("INSERT INTO workspace VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET cwd=excluded.cwd, base=excluded.base")
+          .run(meta.cwd, meta.formatVersion);
+      }
+      for (const key of KEYS) s.setMeta.run(key, String(key === "formatVersion" && meta.cwd !== undefined ? 11 : meta[key]));
+    },
     channel(id) { const row = s.channel.get(id); return row ? channel(row) : undefined; },
     putChannel(c) { s.addChannel.run(c.channelId); s.putChannel.run(c.displayName ?? null, c.lifecycle, c.policy ?? null, c.channelId); },
     channels: () => s.channels.all().map(channel),
@@ -579,6 +596,8 @@ export function createSqliteStorageAdapter(path: string, adapterOptions: { media
       let releaseLease: (() => void) | undefined;
       try {
         const identity = options?.identity;
+        if (options?.cwd !== undefined && !isWorkspacePath(options.cwd))
+          throw new Fail("invalid_input", "cwd must be an absolute path");
         if (!identity || typeof identity.sessionId !== "string" || !identity.sessionId.trim() || typeof identity.compatibilityKey !== "string"
           || (options.mode !== "create" && options.mode !== "open")) throw new Fail("invalid_input", "Open needs a mode, sessionId and compatibilityKey");
         let config; try { config = options.config === undefined ? undefined : validateManagedConfig(options.config); } catch (error) { throw new Fail("invalid_input", String(error)); }
@@ -642,7 +661,7 @@ export function createSqliteStorageAdapter(path: string, adapterOptions: { media
           }
           if (meta.formatVersion >= 4 && meta.formatVersion < 6 && compatible) addExternalSource(owner);
           if (compatible)
-            recover(tables, meta.formatVersion < 4 ? () => { if (meta.formatVersion === 2) upgradeFromFormat2(owner); upgradeFromFormat3(owner); addExternalSource(owner); } : undefined, reminderEvents);
+            recover(tables, meta.formatVersion < 4 ? () => { if (meta.formatVersion === 2) upgradeFromFormat2(owner); upgradeFromFormat3(owner); addExternalSource(owner); } : undefined, reminderEvents, options.cwd);
           if (compatible) bindUnattendedGuard(tables, config?.limits?.unattendedTurns);
           if (tables.getMeta().formatVersion >= 6) installContextPolicyIndex(owner);
           refreshRetrieval(owner, tables.entries);

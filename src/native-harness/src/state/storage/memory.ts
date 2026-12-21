@@ -1,3 +1,4 @@
+import { isWorkspacePath } from "../../util/workspace.ts";
 import { memoryWebTables } from "./web-tables.ts";
 import { bindUnattendedGuard, checkUnattendedGuard } from "./engine.ts";
 import { emptyMemoryReminders, memoryReminderTables, type MemoryReminderState } from "./memory-reminders.ts";
@@ -323,6 +324,8 @@ export function createMemoryStorageAdapter(adapterOptions: { mediaRoot?: string 
     open(options) {
       try {
         const identity = options?.identity;
+        if (options?.cwd !== undefined && !isWorkspacePath(options.cwd))
+          throw new Fail("invalid_input", "cwd must be an absolute path");
         if (!identity || typeof identity.sessionId !== "string" || !identity.sessionId.trim() || typeof identity.compatibilityKey !== "string"
           || (options.mode !== "create" && options.mode !== "open")) throw new Fail("invalid_input", "Open needs a mode, sessionId and compatibilityKey");
         let config; try { config = options.config === undefined ? undefined : validateManagedConfig(options.config); } catch (error) { throw new Fail("invalid_input", String(error)); }
@@ -344,7 +347,7 @@ export function createMemoryStorageAdapter(adapterOptions: { mediaRoot?: string 
           if (referencesCompatible(tables, config)) {
             const denied = options.checkExecution?.();
             if (denied !== undefined) throw new Fail("invalid_config", denied);
-            recover(tables, undefined, reminderEvents);
+            recover(tables, undefined, reminderEvents, options.cwd);
             bindUnattendedGuard(tables, config?.limits?.unattendedTurns);
           }
         });

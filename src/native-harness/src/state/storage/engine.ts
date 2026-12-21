@@ -30,6 +30,8 @@ import type {
 
 /** Session-wide scalars. `revision` is also the last allocated global seq. */
 export interface Meta {
+  /** While bound, formatVersion tracks the portable base underneath physical format 11. */
+  cwd?: string;
   sessionId: string; formatVersion: number; createdAt: string; compatibilityKey: string;
   lifecycle: SessionLifecycle; revision: number; nextTurnId: number; nextItemNumber: number;
 }
@@ -185,7 +187,7 @@ function checkMessage(message: unknown): Stored {
 }
 
 function session(meta: Meta): StoredSession {
-  return { sessionId: meta.sessionId, formatVersion: meta.formatVersion >= 10 ? 10 : meta.formatVersion >= 9 ? 9 : meta.formatVersion >= 8 ? 8 : meta.formatVersion === 7 ? 7 : 6, createdAt: meta.createdAt,
+  return { sessionId: meta.sessionId, formatVersion: meta.cwd !== undefined ? 11 : meta.formatVersion >= 10 ? 10 : meta.formatVersion >= 9 ? 9 : meta.formatVersion >= 8 ? 8 : meta.formatVersion === 7 ? 7 : 6, createdAt: meta.createdAt,
     lifecycle: meta.lifecycle, compatibilityKey: meta.compatibilityKey };
 }
 
@@ -323,11 +325,15 @@ export function migrateImportedRoutines(tables: Tables) {
   tables.setMeta({ ...meta, revision: meta.revision + 1 });
 }
 
-export function recover(tables: Tables, upgrade?: () => void, reminderEvents: ReminderDeliveryEvent[] = []): void {
+export function recover(tables: Tables, upgrade?: () => void, reminderEvents: ReminderDeliveryEvent[] = [], cwd?: string): void {
   tables.transaction(() => {
     if (upgrade) upgrade();
     const meta = tables.getMeta();
     let changed = !!upgrade;
+    if (cwd !== undefined && cwd !== meta.cwd) {
+      meta.cwd = cwd;
+      changed = true;
+    }
     if (upgrade) meta.formatVersion = 4;
     let abandonedModel = false;
     if (meta.lifecycle !== "suspended") {
@@ -647,6 +653,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
     }
   }
   return {
+    cwd: tables.getMeta().cwd,
     registerReadyAttachment: metadata => run(meta => {
       if (!tables.attachments) fail("incompatible", "Managed attachments are unavailable in this store");
       if (!metadata || typeof metadata.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(metadata.id)
@@ -1314,6 +1321,8 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
         && !snapshot.channels.some(channel => channel.lifecycle === "suspending")
         && !snapshot.items.some(item => item.milestone === "received");
       if (meta.lifecycle !== "suspended" && !idle) fail("busy", "Export needs an idle or cleanly suspended session");
+      // Export the underlying format so imports start without a machine-local binding.
+      if (meta.cwd !== undefined) snapshot.session = session({ ...meta, cwd: undefined });
       const webBase = meta.formatVersion === 10 ? tables.web.baseFormat() : undefined;
       if (meta.formatVersion === 10 && ![6, 7, 8, 9].includes(webBase ?? 0)) fail("invalid_archive", "Invalid web base format");
       let archiveFormat = webBase ?? meta.formatVersion;
