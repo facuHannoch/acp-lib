@@ -1,8 +1,8 @@
-import { SESSION_INTAKE_LIMITS } from "../../util/intake.ts";
+import { LEGACY_POLICY_BYTES, LEGACY_WINDOW } from "../../util/intake.ts";
 import { isTimelineTool } from "../../util/timeline-tool-names.ts";
 import type { ContextLimits, InferenceContext, InferenceStorageReads, ContextBuildResult, ContextBudgetMeasurement, ContextCapture, ContextTurnOutcome, ContextRequestSizer, ContextLimitFailure } from "../../contracts/context.ts";
 import { exceededContextBudget } from "../../util/context-budget.ts";
-import { SESSION_INPUT_MAX_BYTES } from "../../contracts/input-limits.ts";
+import { LEGACY_INTAKE_LIMITS, SESSION_INPUT_MAX_BYTES } from "../../contracts/input-limits.ts";
 import { MAX_WORKER_APPROVAL_BYTES, MAX_WORKER_APPROVALS, type ReadWorkerApprovals, type WorkerApprovalView } from "../../contracts/worker-approvals.ts";
 import type { Message, ToolDefinition } from "../../contracts/loop.ts";
 import type { TimelineEntry } from "../../contracts/storage.ts";
@@ -10,9 +10,9 @@ import { buildContext } from "./build.ts";
 import { composeSystemPrompt } from "./load-instructions.ts";
 
 export const CONTEXT_LIMITS: ContextLimits = {
-  maxInputBytes: SESSION_INPUT_MAX_BYTES, ...SESSION_INTAKE_LIMITS,
-  maxPolicyBytes: 26_624, maxReadBytes: 256 * 1024, maxReadRecords: 64, maxSharedCandidates: 128,
-  contextTokens: 16_384, outputReserveTokens: 2048, estimationMarginTokens: 1024,
+  maxInputBytes: SESSION_INPUT_MAX_BYTES, ...LEGACY_INTAKE_LIMITS,
+  maxPolicyBytes: LEGACY_POLICY_BYTES, maxReadBytes: LEGACY_POLICY_BYTES, maxReadRecords: 64, maxSharedCandidates: 128,
+  ...LEGACY_WINDOW,
 };
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 const order = (a: TimelineEntry, b: TimelineEntry) => a.seq - b.seq;
@@ -22,8 +22,7 @@ type Offer = { tools: ToolDefinition[]; fixedToolCount?: number };
  * read and a tool offer. The runner reuses the resulting request on retry. */
 export function createSessionContext(storage: InferenceStorageReads, sessionId: string, systemPrompt: string,
   limits: ContextLimits, capture: ((value: ContextCapture) => void) | undefined, sizeRequest: ContextRequestSizer) {
-  const budget = limits.contextTokens - limits.outputReserveTokens - limits.estimationMarginTokens;
-  if (budget <= 0 || limits.maxInputBytes > limits.maxTakenTextBytes || limits.maxTakenItems < 1)
+  if (limits.maxTakenItems < 1)
     throw new Error("Invalid context budget");
   const instructions = composeSystemPrompt(systemPrompt);
   return {

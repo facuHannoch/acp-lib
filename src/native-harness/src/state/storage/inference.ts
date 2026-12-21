@@ -31,33 +31,34 @@ export interface ContextRows {
 }
 
 export function validReadLimits(limits: ContextLimits): boolean {
-  return [limits.maxReadRecords, limits.maxReadBytes, limits.maxSharedCandidates, limits.maxInputBytes, limits.maxTakenTextBytes, limits.maxTakenItems]
-    .every(n => Number.isSafeInteger(n) && n > 0 && n < Number.MAX_SAFE_INTEGER);
+  return [limits.maxReadRecords, limits.maxSharedCandidates, limits.maxTakenItems]
+    .every(n => Number.isSafeInteger(n) && n > 0 && n < Number.MAX_SAFE_INTEGER)
+    && Number.isSafeInteger(limits.maxPolicyBytes) && limits.maxPolicyBytes > 0
+    && Number.isSafeInteger(limits.maxReadBytes) && limits.maxReadBytes >= 0;
 }
 
-/** Every adapter supplies headers first. Only rows charged to the same budget
- * can cross the body-read boundary, including rows discarded after validation. */
+/** Required bodies are read in full. Only optional history consumes the byte
+ * allowance, and newly taken inputs use their own boundary count. */
 export function readInference(rows: ContextRows, input: Parameters<InferenceStorageReads["readInferenceContext"]>[0],
   turnStart: number): InferenceRead | { code: "context_limit" } {
   const { channelId, turnId, limits } = input;
   const { maxReadRecords, maxReadBytes, maxSharedCandidates } = limits;
   const overflow = { code: "context_limit" } as const;
   const trigger = rows.contextTrigger(turnId);
-  const taken = rows.contextInputs(turnId, rows.contextPreviousResponse(turnId), maxReadRecords + 1);
-  if (taken.length > limits.maxTakenItems ||
-      taken.reduce((total, row) => total + (row.textBytes ?? 0), 0) > limits.maxTakenTextBytes ||
-      (trigger?.textBytes ?? 0) > limits.maxInputBytes || taken.some(row => (row.textBytes ?? 0) > limits.maxInputBytes)) return overflow;
-  const attachmentInputs = rows.contextAttachmentInputs(turnId, maxReadRecords + 1);
-  if (attachmentInputs.length > maxReadRecords) return overflow;
+  const latest = rows.contextPreviousResponse(turnId);
+  const taken = rows.contextInputs(turnId, latest, limits.maxTakenItems + 1);
+  if (taken.length > limits.maxTakenItems) return overflow;
+  // A newly taken attachment or trigger is still just one exempt row.
+  const scanLimit = maxReadRecords + taken.length;
+  const attachmentInputs = rows.contextAttachmentInputs(turnId, scanLimit + 1);
   const requiredRows = [...new Map([...(trigger ? [trigger] : []), ...taken, ...attachmentInputs].map(row => [row.seq, row])).values()]
     .sort((a, b) => a.seq - b.seq);
-  const requiredBytes = requiredRows.reduce((total, row) => total + row.bytes, 0);
-  if (requiredRows.length > maxReadRecords || requiredBytes > maxReadBytes) return overflow;
-  const policies = rows.contextPolicies(turnId, maxReadRecords, maxReadBytes - requiredBytes);
+  let records = scanLimit - requiredRows.length;
+  if (records < 0) return overflow;
+  const policies = rows.contextPolicies(turnId, maxReadRecords, limits.maxPolicyBytes);
   if (!policies) return overflow;
 
-  let records = maxReadRecords - requiredRows.length;
-  let bytes = maxReadBytes - requiredBytes - policies.bytes;
+  let bytes = maxReadBytes;
   function charge(group: readonly ContextRow[], reserveRecords = 0, reserveBytes = 0) {
     const cost = group.reduce((total, row) => total + row.bytes, 0);
     if (group.length > records - reserveRecords || cost > bytes - reserveBytes) return false;
@@ -70,13 +71,14 @@ export function readInference(rows: ContextRows, input: Parameters<InferenceStor
   const takenItemIds = taken.map(row => bySeq.get(row.seq)!.itemId!);
   const requiredSeqs = new Set(requiredRows.map(row => row.seq));
 
-  // The latest web or MCP exchange must reach the next inference intact. Inspect the
-  // last assistant directly so a bounded suffix cannot silently omit its call.
-  const latest = rows.contextPreviousResponse(turnId);
+  // Direct storage callers retain legacy continuation behavior. An explicit
+  // list, even an empty one, comes from the session's tool definitions.
   if (latest) {
     const assistant = rows.contextEntry(latest);
-    if (assistant.message.role === "assistant" && assistant.message.calls.some(call => call.name === "web_search" || call.name === "web_fetch" || call.name.startsWith("mcp__"))) {
-      const suffix = rows.contextActive(turnId, maxReadRecords + 1);
+    const retain = (name: string) => input.keepLatestWhole?.includes(name)
+      ?? (name === "web_search" || name === "web_fetch" || name.startsWith("mcp__"));
+    if (assistant.message.role === "assistant" && assistant.message.calls.some(call => retain(call.name))) {
+      const suffix = rows.contextActive(turnId, scanLimit + 1);
       const first = suffix.find(row => row.seq === latest);
       if (!first) return overflow;
       const callIds = new Set(assistant.message.calls.map(call => call.id));
@@ -85,7 +87,8 @@ export function readInference(rows: ContextRows, input: Parameters<InferenceStor
       const ids = new Set(resultEntries.map(entry => entry.message.role === "tool" ? entry.message.callId : ""));
       if (ids.size !== callIds.size || resultEntries.length !== callIds.size) return overflow;
       const groupRows = [first, ...resultRows.filter(row => resultEntries.some(entry => entry.seq === row.seq))];
-      if (!charge(groupRows)) return overflow;
+      if (groupRows.length > records) return overflow;
+      records -= groupRows.length;
       required.push(assistant, ...resultEntries);
       for (const row of groupRows) requiredSeqs.add(row.seq);
     }
@@ -95,7 +98,7 @@ export function readInference(rows: ContextRows, input: Parameters<InferenceStor
   // group only at an assistant row and verify its entire result set after load.
   const groups: ContextRow[][] = [];
   let exchange: ContextRow[] | undefined;
-  if (records && bytes) for (const row of rows.contextActive(turnId, maxReadRecords).reverse()) {
+  if (records && bytes) for (const row of rows.contextActive(turnId, scanLimit).reverse()) {
     if (requiredSeqs.has(row.seq)) continue;
     if (row.kind === "assistant") { exchange = [row]; groups.push(exchange); }
     else if (row.kind === "other") exchange?.push(row);
@@ -147,6 +150,6 @@ export function readInference(rows: ContextRows, input: Parameters<InferenceStor
     unfinished.push(record.outcome);
   }
   const order = (a: TimelineEntry, b: TimelineEntry) => a.seq - b.seq;
-  return { required, optionalTurn: optionalTurn.sort(order), localHistory: localHistory.sort(order),
+  return { required: required.sort(order), optionalTurn: optionalTurn.sort(order), localHistory: localHistory.sort(order),
     sharedHistory: sharedHistory.sort(order), unfinished, takenItemIds, policyNames: policies.names };
 }

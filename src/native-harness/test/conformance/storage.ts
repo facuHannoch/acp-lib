@@ -1,3 +1,4 @@
+import { LEGACY_POLICY_BYTES } from "../../src/util/intake.ts";
 import { LEGACY_INTAKE_LIMITS, MAX_INPUT_ENCODED_BYTES } from "../../src/contracts/input-limits.ts";
 import { createMemoryStorageAdapter } from "../../src/state/storage/memory.ts";
 import { legacyItemSignature } from "../../src/state/storage/policy-metadata.ts";
@@ -45,7 +46,7 @@ export function storageConformance(name: string, location: () => SessionStorageA
   describe(`${name} storage conformance`, () => {
     const contextLimits: ContextLimits = {
       maxInputBytes: MAX_INPUT_ENCODED_BYTES, ...LEGACY_INTAKE_LIMITS,
-      maxPolicyBytes: 26_624, maxReadBytes: 4096, maxReadRecords: 8, maxSharedCandidates: 5,
+      maxPolicyBytes: LEGACY_POLICY_BYTES, maxReadBytes: 4096, maxReadRecords: 8, maxSharedCandidates: 5,
       contextTokens: 16384, outputReserveTokens: 2048, estimationMarginTokens: 1024,
     };
 
@@ -125,13 +126,12 @@ export function storageConformance(name: string, location: () => SessionStorageA
       }
     });
 
-    // Decision 0045 lands before the adapters. Remove .failing in M2.
     for (const [bound, overrides] of [
-      ["history bytes", { maxReadBytes: 64 }],
+      ["history bytes", { maxReadBytes: 0 }],
       ["record count", { maxReadRecords: 1 }],
-      ["take allowance", { maxTakenTextBytes: 1 }],
+      ["take allowance", { maxTakenTextBytes: 0, maxInputBytes: 1 }],
     ] as const) {
-      test.failing(`taken inputs are read in full outside the ${bound} bound`, () => {
+      test(`taken inputs are read in full outside the ${bound} bound`, () => {
         const { s } = create();
         try {
           ok(msg(s, "first", "c1", "a"));
@@ -155,8 +155,12 @@ export function storageConformance(name: string, location: () => SessionStorageA
         ok(msg(s, "small message"));
         const turnId = begin(s).turn.turnId;
         const request = { channelId: "c1", turnId };
-        expect(ok(s.readInferenceContext({ ...request, limits: contextLimits }))).toEqual({ code: "context_limit" });
-        expect(ok(s.readInferenceContext({ ...request, limits: { ...contextLimits, maxReadBytes: 16_384 } })))
+        const small = { ...contextLimits, maxPolicyBytes: 4096, maxReadBytes: 16_384 };
+        expect(ok(s.readInferencePolicies(turnId, small))).toEqual({ code: "context_limit" });
+        expect(ok(s.readInferenceContext({ ...request, limits: small }))).toEqual({ code: "context_limit" });
+        const noHistory = { ...contextLimits, maxReadBytes: 0 };
+        expect(ok(s.readInferencePolicies(turnId, noHistory))).toEqual([policyName]);
+        expect(ok(s.readInferenceContext({ ...request, limits: noHistory })))
           .toMatchObject({ policyNames: [policyName], required: [{ kind: "participant_message" }] });
       } finally { ok(s.close()); }
     });

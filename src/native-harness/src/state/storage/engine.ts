@@ -1308,7 +1308,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
     }, true),
     readInferencePolicies: (turnId, limits) => run(() => {
       if (!validReadLimits(limits)) fail("invalid_input", "Invalid inference read limits");
-      return tables.contextPolicies(turnId, limits.maxReadRecords, limits.maxReadBytes)?.names ?? { code: "context_limit" as const };
+      return tables.contextPolicies(turnId, limits.maxReadRecords, limits.maxPolicyBytes)?.names ?? { code: "context_limit" as const };
     }, true),
     readInferenceContext: input => run(meta => {
       if (meta.formatVersion < 6) fail("incompatible", "Inference reads need a recovered session");
