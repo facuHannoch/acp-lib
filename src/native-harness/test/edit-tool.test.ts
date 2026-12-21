@@ -43,6 +43,8 @@ test("only unique indentation and trailing space differences can relax matching"
   expect(await f.apply([{ old: "a  b", new: "x" }])).toMatchObject({ code: "not_found", edit_index: 0 });
   expect(await f.apply([{ old: "   a b\n c  \n", new: "x\n" }])).toMatchObject({ whitespace_tolerant: true });
   expect(readFileSync(f.file, "utf8")).toBe("head\nx\nend\n");
+  writeFileSync(f.file, " x");
+  expect(await f.apply([{ old: "x\n", new: "y" }])).toMatchObject({ code: "not_found" });
   writeFileSync(f.file, " x\n\tx\n");
   expect(await f.apply([{ old: "  x", new: "y", replaceAll: true }])).toMatchObject({ code: "ambiguous", match_count: 2 });
 });

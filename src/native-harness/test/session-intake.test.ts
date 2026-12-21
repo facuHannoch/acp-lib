@@ -38,13 +38,16 @@ test("open sizes the scoped shell tools once and only with an allowed shell", ()
   const settings = config();
   const shell = { ...tool("shell", 200), keepLatestWhole: true };
   const job = tool("shell_job", 100);
-  const options = { systemPrompt: settings.system, config: settings, staticTools: [shell, job] };
+  const edit = tool("edit", 300);
+  const options = { systemPrompt: settings.system, config: settings, staticTools: [shell, job, edit] };
   settings.policies = { open: { fallback: "deny", tools: { shell: "allow" } } };
   const expected = chatRequestSizer("scripted-fixture", false, settings.model.contextBudget!, undefined, 2)(
-    [shell, job, readToolResultDefinition])([{ role: "system", content: composeSystemPrompt(settings.system) }]);
+    [shell, job, edit, readToolResultDefinition])([{ role: "system", content: composeSystemPrompt(settings.system) }]);
   expect(sessionOpenLimits(options).maxTakenTextBytes).toBe(13_312 - expected.estimatedInputTokens);
   expect(sessionOpenLimits({ ...options, catalog: { catalog: [] } })).toEqual(sessionOpenLimits(options));
   settings.policies.open!.tools.shell = "deny";
+  expect(sessionOpenLimits(options)).toEqual(sessionOpenLimits({ ...options, staticTools: [edit] }));
+  settings.policies.open!.tools.edit = "deny";
   expect(sessionOpenLimits(options)).toEqual(sessionOpenLimits({ ...options, staticTools: [] }));
 });
 

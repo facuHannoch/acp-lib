@@ -26,7 +26,7 @@ async function canonical(path: string, signal: AbortSignal) {
     if (info?.isSymbolicLink()) {
       if (++links > 40) throw new Error("Too many symbolic links");
       const target = await readlink(candidate, { encoding: "buffer" });
-      const text = new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(target);
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(target);
       if (isAbsolute(text)) current = "/";
       pending.push(...text.split("/").reverse());
     } else {

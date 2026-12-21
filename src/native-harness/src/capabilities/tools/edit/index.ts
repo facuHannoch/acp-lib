@@ -52,7 +52,7 @@ async function plan(port: ExecutionPort, path: string, edits: EditArgs["edits"],
   if (read.value) {
     const binary = { code: "binary_file", message: "Expected a UTF-8 text file." };
     if (read.value.bytes.includes(0)) return binary;
-    try { before = new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(read.value.bytes); }
+    try { before = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(read.value.bytes); }
     catch { return binary; }
   }
   const change = replace(before, edits);

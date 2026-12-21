@@ -23,10 +23,11 @@ function relaxed(text: string, old: string, newline: string) {
   };
   const lines = text.split(newline);
   const normalized = lines.map(trim);
-  const wanted = old.split(newline).map(trim).join("\n");
+  const parts = old.split(newline);
+  const wanted = parts.map(trim).join("\n");
   const suffix = old.endsWith(newline) ? "" : "\n";
   const needle = "\n" + wanted + suffix;
-  const haystack = "\n" + normalized.join("\n") + "\n";
+  const haystack = "\n" + normalized.join("\n") + suffix;
   let count = 0, first = -1, end = -1;
   for (let cursor = 0; (cursor = haystack.indexOf(needle, cursor)) !== -1; cursor++) {
     if (count++) continue;
@@ -37,7 +38,6 @@ function relaxed(text: string, old: string, newline: string) {
       first += lines[line++]!.length + newline.length;
     }
     end = first;
-    const parts = old.split(newline);
     for (let i = 0; i < parts.length; i++) {
       if (i) end += newline.length;
       if (i < parts.length - 1 || suffix) end += lines[line++]!.length;
