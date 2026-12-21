@@ -121,7 +121,7 @@ describe("tools and host callbacks: the public checkpoint", () => {
     const a1 = track(alice.prompt("a1", { onPermissionRequest: (request) => { asked.push(request); return pending.promise; } }));
     await until(() => asked.length === 1, "the approval request");
     expect(Object.fromEntries((await host.tools()).map((tool) => [tool.name, tool.available ? "available" : tool.reason]))).toEqual(
-      { send: "available", extra: "not_enabled", keep: "available", read_tool_result: "available" });
+      { send: "available", extra: "not_enabled", keep: "available", shell: "available", read_tool_result: "available" });
     expect(await host.revokeTool("send")).toMatchObject({ name: "send", available: false, reason: "revoked" });
     await until(() => a1.settled, "the turn");
     expect(a1.value!.text).toBe("Skipped.");
@@ -148,7 +148,7 @@ describe("tools and host callbacks: the public checkpoint", () => {
     await again.nativeHarness!.ensureStarted();
     const tools = Object.fromEntries((await again.nativeHarness!.tools()).map((tool) => [tool.name, tool.available ? "available" : tool.reason]));
     // The runtime selection lived in the first process's memory; this one supplies its own (none).
-    expect(tools).toEqual({ send: "revoked", extra: "not_enabled", keep: "available", read_tool_result: "available" });
+    expect(tools).toEqual({ send: "revoked", extra: "not_enabled", keep: "available", shell: "available", read_tool_result: "available" });
     expect(await again.nativeHarness!.restoreTool("send")).toMatchObject({ available: true });
   }, 60_000);
 
