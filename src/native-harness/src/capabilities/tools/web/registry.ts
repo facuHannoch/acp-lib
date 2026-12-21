@@ -18,6 +18,14 @@ export function webUnavailable(config: WebConfig, egress: ServiceEgress): import
     ? { web_fetch: "direct_fetch_requires_direct_egress" } : {};
 }
 
+/** Determine synchronous definitions without resolving credentials on an
+ * inspection-only open. The registry uses the same egress restrictions. */
+export function openWebDefinitions(config: WebConfig, egress: ServiceEgress) {
+  const unavailable = webUnavailable(config, egress);
+  return webDefinitions.filter(tool => tool.name === WEB_SEARCH ? config.webSearch && !unavailable.web_search
+    : config.webFetch && !unavailable.web_fetch);
+}
+
 /** Build once per executable open; credentials remain inside executor closures. */
 export function createWebRegistry(config: WebConfig, env: Readonly<Record<string, string | undefined>>,
   providers: { exa: ExaTransport; http?: DirectFetch }, egress: ServiceEgress = { mode: "direct" }): Validated<readonly CheckedWebRegistration[]> {

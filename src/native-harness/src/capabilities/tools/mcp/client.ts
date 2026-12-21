@@ -52,7 +52,7 @@ export async function connectMcp(name: string,
         bytes += encoder.encode(JSON.stringify(definition)).length;
         if (bytes > 128 * 1024) throw new Error("MCP catalog exceeds byte limit");
         bindings.set(key, {
-          definition,
+          definition: { ...definition, keepLatestWhole: true },
           available: () => ready,
           accepts: args => encoder.encode(JSON.stringify(args)).length <= 16 * 1024 && matchesMcpArguments(schema, args),
           async call(args, signal) {
