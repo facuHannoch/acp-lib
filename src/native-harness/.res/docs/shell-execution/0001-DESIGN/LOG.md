@@ -121,3 +121,19 @@ failed the boundary test. ShellResultToolDefinition now requires
 `bun test ./test/boundaries.test.ts` passed (1 test).
 `bun test ./test/{config-policy,tools-catalog,tools-protocol,storage-memory,storage-sqlite}.test.ts`
 passed (151 tests, zero failures). Runtime work awaits the M0 gate.
+
+## 2026-12-21 14:03 (UTC-3) · cod2 · M1 session workspace
+
+On 11625d3b, format 11 stores the local directory and underlying format.
+Memory and SQLite bind on executable open, preserve omitted cwd and export
+the portable base. Protocol views check current directory availability.
+CLI start defaults to its process directory only on create. The native host
+forwards conversationDefaults.cwd independently of the launcher directory.
+Managed config validates shell.keepEnv names. Decision 0048, spec and the
+read arguments use ignore_case. Dispatch checks come with the tools in M3–M4.
+
+- Harness and acp-client `bun run typecheck` passed.
+- Harness `bun test --timeout 30000 ./test/{workspace-storage,workspace-protocol,development-cli,config-policy,storage-memory,storage-sqlite,session-file,protocol,attachment-tables,attachment-memory,web-usage-storage,boundaries}.test.ts` passed 146 tests.
+- acp-client `bun test --timeout 30000 ./test/native/{workspace,host}.test.ts`
+  passed 36 tests, including real stdio create and reopen.
+- `git diff --check 11625d3b` passed. Awaiting review and cod1-first integration.
