@@ -1,3 +1,4 @@
+import { MAX_INPUT_ENCODED_BYTES } from "../contracts/input-limits.ts";
 import { ATTACHMENT_LIMITS, type InputPart } from "../contracts/attachments.ts";
 
 export class AttachmentInputError extends Error {
@@ -30,7 +31,7 @@ export function validateMixedParts(value: unknown): InputPart[] {
     return bad("Invalid content part");
   });
   if (!references) return bad("Mixed input must include an attachment");
-  if (references > ATTACHMENT_LIMITS.references || bytes > ATTACHMENT_LIMITS.inputBytes)
+  if (references > ATTACHMENT_LIMITS.references || bytes > MAX_INPUT_ENCODED_BYTES)
     throw new AttachmentInputError("transfer_limit", "Input exceeds attachment limits");
   return parts;
 }

@@ -98,3 +98,12 @@ applied, including M3 split into kernel, storage and interface commits.
   and message. Require both counts through the kernel and RPC mapping.
 - Focused five-file suite reported 109 pass, 0 fail (six expected failures
   pending M2), 1298 assertions. bun run typecheck and git diff --check passed.
+
+## 2026-12-21 13:52 (UTC-3) · cod1 · M0 dependency boundary
+
+- Removed the runtime import and inputBytes alias from attachments.ts.
+  The mixed-input validator uses MAX_INPUT_ENCODED_BYTES directly from
+  input-limits.ts. Its measurement logic remains scheduled for M3.
+- Boundaries and focused suite reported 110 pass, 0 fail across six files
+  including six expected M2 failures. Retested boundaries and attachment
+  input after typing the 200 KiB fixture. Typecheck and diff checks passed.

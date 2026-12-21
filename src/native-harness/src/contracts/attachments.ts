@@ -1,5 +1,3 @@
-import { MAX_INPUT_ENCODED_BYTES } from "./input-limits.ts";
-
 /** An immutable harness-owned attachment reference, never a filesystem path. */
 export type InputPart =
   | { readonly type: "text"; readonly text: string }
@@ -31,8 +29,6 @@ export const ATTACHMENT_LIMITS = {
   imageBytesPerTurn: 40 * 1024 * 1024,
   parts: 32,
   references: 8,
-  /** Text only, measured after JSON encoding the joined projection. */
-  inputBytes: MAX_INPUT_ENCODED_BYTES,
   chunkBytes: 512 * 1024,
   openUploads: 4,
   uploadIdleMs: 60_000,

@@ -5,9 +5,8 @@ import { MAX_INPUT_ENCODED_BYTES } from "../src/contracts/input-limits.ts";
 
 const parse = (detail: unknown) => parseContextLimitFailure(`context_limit:${JSON.stringify(detail)}`);
 
-test("plain and mixed inputs share the encoded text limit", () => {
+test("attachment file and conversation text limits are independent", () => {
   expect(MAX_INPUT_ENCODED_BYTES).toBe(256 * 1024);
-  expect(ATTACHMENT_LIMITS.inputBytes).toBe(MAX_INPUT_ENCODED_BYTES);
   expect(ATTACHMENT_LIMITS.fileBytes).toBe(20 * 1024 * 1024);
 });
 
