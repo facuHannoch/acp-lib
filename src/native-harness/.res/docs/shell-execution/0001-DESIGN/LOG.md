@@ -137,3 +137,14 @@ read arguments use ignore_case. Dispatch checks come with the tools in M3–M4.
 - acp-client `bun test --timeout 30000 ./test/native/{workspace,host}.test.ts`
   passed 36 tests, including real stdio create and reopen.
 - `git diff --check 11625d3b` passed. Awaiting review and cod1-first integration.
+
+## 2026-12-21 14:07 (UTC-3) · cod2 · M1 integration recheck
+
+Added a fresh-endpoint test with an incompatible policy. A different cwd
+fails with invalid_state and both inspection and a later executable open
+confirm the stored binding is unchanged.
+
+After rebasing on 2dbc274d, both typechecks passed. The M1 commands above
+passed 147 harness tests including boundaries and 36 acp-client tests
+including stdio workspace create and reopen. Rebasing again on f741fb65
+changed only the input-sizing spec and log. git diff --check passed.
