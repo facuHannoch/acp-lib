@@ -276,10 +276,12 @@ A notice to a channel that has never received a message is refused with an actio
 
 ## Tool layout
 
-- `tools/builtin/` contains standard tools for time and channel notices.
-- `tools/debug/` contains the opt-in tools for interactive debugging.
-- `tools/testing/` contains offline fixture tools such as echo, record and hold.
-- `tools/runtime/` contains catalog validation and availability, execution of
+Paths are relative to `src/`.
+
+- `capabilities/tools/builtin/` contains standard tools for time and channel notices.
+- `capabilities/tools/debug/` contains the opt-in tools for interactive debugging.
+- `capabilities/tools/testing/` contains offline fixture tools such as echo, record and hold.
+- `capabilities/tools/runtime/` contains catalog validation and availability, execution of
   host callbacks, and invocation inspection. It also implements
   `read_tool_result` for paged reads of a stored result, from the host or the
   harness's own result store.
@@ -290,7 +292,9 @@ A notice to a channel that has never received a message is refused with an actio
 ## Workspace, shell and edit
 
 A session can be bound to a workspace directory
-([decisions 0046–0048](.res/decisions/0046-workspace-execution.md),
+([decisions 0046](.res/decisions/0046-workspace-execution.md),
+[0047](.res/decisions/0047-workspace-policy.md) and
+[0048](.res/decisions/0048-results-jobs.md),
 [spec](.res/docs/shell-execution/0001-DESIGN/SPEC.md)). Pass an absolute `cwd`
 on an executable `session/create` or `session/open`; the CLI uses
 `start --cwd <directory>` and binds the current directory when it creates a
@@ -299,7 +303,9 @@ it is stored as storage format 11, left out of exports, and older harness
 versions refuse to open it. Views report `workspace: { cwd, available }`.
 acp-client passes `conversationDefaults.cwd`.
 
-A bound session offers:
+A bound executable session offers these tools subject to policy. An explicit
+`tools.shell` or `tools.edit` deny hides that tool. `shell_job` follows `shell`.
+`read_tool_result` is offered with `shell` or a tool catalog.
 
 - `shell`: runs a Bash command in its own process group in the workspace, or in
   a `cwd` resolved from it. Foreground calls time out after two minutes unless
@@ -313,16 +319,21 @@ A bound session offers:
   never run again.
 - `edit`: ordered exact (or whole-line whitespace-tolerant) replacements in one
   UTF-8 file up to 1 MiB, written atomically. The approval shows a unified diff.
-  If the file changes after approval the call fails as `stale`.
-- `read_tool_result`: byte pages, or literal `pattern` matches with
-  `ignore_case`, of the calling channel's stored results.
+  If the file or resolved path changes between preview and apply, including
+  while approval is pending, the call fails as `stale`.
+- `read_tool_result`: byte pages, or literal `pattern` matches, of the calling
+  channel's stored results. Byte offsets start at zero. With a literal pattern,
+  `offset` is a one-based line number. `ignore_case` is optional.
 
 `shell` and `edit` ask for approval unless a policy names them; the policy
-fallback does not apply. `outsideWorkspace` (default ask) adds a check for edit
+fallback does not apply. Shell approvals show the exact command, resolved
+`cwd`, background flag and effective `timeoutMs`; `null` means no per-call
+deadline. `outsideWorkspace` (default ask) adds a check for edit
 paths outside the workspace after resolving symlinks. Commands run with the
 harness user's access and inherit its environment, minus managed credentials
-and names containing `KEY`, `SECRET`, `TOKEN` or `PASSWORD`; `shell.keepEnv`
-keeps named variables. Suspending, deleting a channel, stopping or replacing the
+and names containing `KEY`, `SECRET`, `TOKEN` or `PASSWORD`. `shell.keepEnv`
+exempts named variables from the name filter only. Configured credential
+variables are always removed. Suspending, deleting a channel, stopping or replacing the
 session cancels its jobs, and suspension completes only once they have stopped.
 If the harness process dies, a watcher kills the command's process group.
 See [business rules](.res/docs/BUSINESS_RULES.md#shell-and-edit) for the defaults.
