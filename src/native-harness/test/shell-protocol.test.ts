@@ -41,7 +41,7 @@ for (const mode of ["approved", "missing", "removed", "absent", "denied", "inval
       const approvals = events.filter(e => e.type === "approval_requested");
       if (mode === "approved" || mode === "removed") {
         expect(approvals).toHaveLength(1);
-        expect(approvals[0]).toMatchObject({ command, cwd: subdir, tool: "shell" });
+        expect(approvals[0]).toMatchObject({ command, cwd: subdir, tool: "shell", background: false, timeoutMs: 120000 });
       } else expect(approvals).toHaveLength(0);
       const calls = events.filter(e => e.type === "tool_call");
       if (mode === "approved") {

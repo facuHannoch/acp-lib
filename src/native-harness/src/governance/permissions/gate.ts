@@ -81,7 +81,7 @@ export function createApprovalService(publish: (request: ApprovalRequest) => voi
  * point: durable evidence, invocation, started event, then await the promise. */
 export async function dispatchWithPolicy(options: {
   /** Only resolved display fields can supplement the immutable call identity. */
-  approval?: Pick<ApprovalRequest, "command" | "cwd" | "outsideWorkspace" | "diff" | "diffTruncated">;
+  approval?: Pick<ApprovalRequest, "command" | "cwd" | "background" | "timeoutMs" | "outsideWorkspace" | "diff" | "diffTruncated">;
   decide(): ToolDecision; channel: string; turnId: number; call: ToolCall;
   signal: AbortSignal; suspension: AbortSignal; approvals: ReturnType<typeof createApprovalService>;
   /** May resolve with an outcome to record beside the result (decision 0021). */

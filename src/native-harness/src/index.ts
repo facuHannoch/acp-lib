@@ -249,7 +249,10 @@ export function createSession(options: SessionOptions): PersistentSession {
         let policies: readonly string[];
         return dispatchWithPolicy({ channel: turn.channelId, turnId: turn.turnId, call,
           signal: port.signal, suspension: port.suspensionSignal, approvals, beforeDispatch: options.beforeToolDispatch,
-          approval: edit?.approval ?? (prepared && "args" in prepared ? { command: prepared.args.command, cwd: prepared.args.cwd } : undefined),
+          approval: edit?.approval ?? (prepared && "args" in prepared ? {
+            command: prepared.args.command, cwd: prepared.args.cwd, background: prepared.args.background,
+            timeoutMs: prepared.args.timeoutMs ?? null,
+          } : undefined),
           decide: () => toolDecision(config, policies = policySnapshot(), call.name, edit?.outsideWorkspace),
           // Catalog tools and the reader must have been offered by this request,
           // still be available, and carry arguments their definition accepts.
