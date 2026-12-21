@@ -53,6 +53,8 @@ export const emptyModelState = (): ModelState => ({ nextCall: 1, calls: [], item
  * rule of the storage contract; a backend only stores rows and makes
  * `transaction` atomic (all writes of a throwing callback are undone). */
 export interface Tables extends ContextRows {
+  workspaceRecords(): string[];
+  putWorkspaceRecord(id: string, value: string): void;
   web: import("./web-tables.ts").WebTables;
   /** SQLite attachment metadata, absent in adapters without managed bytes. */
   attachments?: ReturnType<typeof import("./attachment-tables.ts").sqliteAttachmentTables>;
@@ -408,6 +410,7 @@ function uncertain(tables: Tables, turn: TurnRow): string[] {
 export function createEngine(tables: Tables, ownerKey: string, release: () => void, config?: ManagedConfig, incompatibleViewOnly = false, recoveredReminderEvents: ReminderDeliveryEvent[] = [],
   readFiles?: (records: ReturnType<NonNullable<Tables["attachments"]>["retained"]>, maxBytes: number) => NonNullable<SessionArchive["attachmentState"]>["files"],
   openIntake: IntakeLimit = LEGACY_INTAKE_LIMITS): SessionStorage {
+  const holds = new Set<string>();
   let closed = false;
   // This is the config validated at open, not the separately mutable saved copy.
   const ownerSnapshot = config === undefined ? undefined : structuredClone(config);
@@ -491,7 +494,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
    * `suspending` channel becomes `suspended` in this same transaction. */
   function settle(channelId: string): void {
     const channel = tables.channel(channelId);
-    if (channel?.lifecycle === "suspending") tables.putChannel({ ...channel, lifecycle: "suspended" });
+    if (!holds.has(channelId) && channel?.lifecycle === "suspending") tables.putChannel({ ...channel, lifecycle: "suspended" });
   }
   const channelOf = (channelId: unknown): ChannelRow => {
     const channel = typeof channelId === "string" ? tables.channel(channelId) : undefined;
@@ -674,6 +677,10 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
   }
   return {
     cwd: tables.getMeta().cwd,
+    workspaceRecords: tables.getMeta().cwd ? {
+      all: () => run(() => tables.workspaceRecords(), true),
+      put: (id, value) => run(meta => { tables.putWorkspaceRecord(id, value); seq(meta); }),
+    } : undefined,
     registerReadyAttachment: metadata => run(meta => {
       if (!tables.attachments) fail("incompatible", "Managed attachments are unavailable in this store");
       if (!metadata || typeof metadata.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(metadata.id)
@@ -1152,14 +1159,29 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
       return view(row);
     }),
 
-    beginChannelSuspend: channelId => run(meta => {
-      const channel = channelOf(channelId);
-      if (channel.lifecycle !== "open") return view(channel);
-      // A checkpointed turn is not running: nothing to wait for.
-      const row: ChannelRow = { ...channel, lifecycle: tables.liveTurn(channel.channelId)?.state.status === "running" ? "suspending" : "suspended" };
-      tables.putChannel(row); seq(meta);
-      return view(row);
-    }),
+    beginChannelSuspend(channelId, holdForResources) {
+      const result = run(meta => {
+        const channel = channelOf(channelId);
+        if (channel.lifecycle !== "open") return view(channel);
+        const pending = holdForResources || tables.liveTurn(channelId)?.state.status === "running";
+        const row: ChannelRow = { ...channel, lifecycle: pending ? "suspending" : "suspended" };
+        tables.putChannel(row); seq(meta);
+        return view(row);
+      });
+      if (result.ok && holdForResources && result.value.lifecycle === "suspending") holds.add(channelId);
+      return result;
+    },
+    releaseChannelSuspend(channelId) {
+      const result = run(meta => {
+        const channel = channelOf(channelId);
+        if (channel.lifecycle !== "suspending" || tables.liveTurn(channelId)?.state.status === "running") return view(channel);
+        const row: ChannelRow = { ...channel, lifecycle: "suspended" };
+        tables.putChannel(row); seq(meta);
+        return view(row);
+      });
+      if (result.ok) holds.delete(channelId);
+      return result;
+    },
 
     resumeChannel: channelId => run(meta => {
       requireCompatible();

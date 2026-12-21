@@ -455,6 +455,14 @@ function sqliteTables(db: Database): Tables & { dispose(): void } {
       catch (error) { db.exec("ROLLBACK"); throw error; }
       finally { depth--; }
     },
+    workspaceRecords() {
+      if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_records'").get()) return [];
+      return db.query<{ value: string }, []>("SELECT value FROM workspace_records").all().map(row => row.value);
+    },
+    putWorkspaceRecord(id, value) {
+      db.exec("CREATE TABLE IF NOT EXISTS workspace_records (id TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      db.query("INSERT INTO workspace_records VALUES (?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(id, value);
+    },
     getMeta() {
       const meta: Row = {};
       for (const row of s.meta.all(...KEYS)) meta[row.key] = NUMERIC.includes(row.key) ? Number(row.value) : row.value;
