@@ -223,3 +223,35 @@ matching live in the adapter and edit capability.
   run. The root context-budget regression reproduced on that base without
   shell M4 and passed after cod1's 577ea0ef fix. The scripted agents-even
   scenario remains part of M6.
+
+## 2026-12-21 15:12 (UTC-3) · cod2 · M5 background jobs
+
+Local draft on 84076b6e, pending cod1-first integration. Extended 0048 and
+the contracts before implementing the workspace journal, streaming output
+allocation and resource holds. The scheduler owns generic confirmation
+waiters alongside turn waiters. The session assembly uses the existing
+approval, dispatch and result paths. These additions stay with the existing
+lifecycle and tool wiring in channels.ts and index.ts. The shell capability
+owns job records, retries, channel scope and recovery.
+
+Background launches are fenced before asynchronous setup. A live result ID
+is persisted before Bash starts. Termination commits before notice delivery.
+A pipe watcher kills the detached group on abrupt process loss. Pending
+controls show suspending until termination is confirmed. Stop, replacement
+and deletion behavior is documented in the spec. Also added best-effort
+directory sync after the edit rename.
+
+- Both typechecks and diff checks passed.
+- The 20-file harness run (shell-jobs, bash-runner, shell-tool, shell-protocol,
+  result-store, edit-tool, edit-protocol, approval-protocol, channel-controls,
+  suspension, external-notices, startup-channel-changes, workspace-storage,
+  workspace-protocol, session-intake, config-policy, development-cli,
+  storage-memory, storage-sqlite, boundaries) had 235 passes and two failures.
+  Fixed immediate reopen by keeping close synchronous without resources.
+  The other failure hit the two-second stdio session/create deadline.
+  Reruns passed 20 job and shell protocol cases and 35 config, CLI and intake
+  cases. All 14 job tests passed with the final provisional checkpoint test.
+  A further nine-file run passed 67 cases and hit two session/create deadlines
+  in config-policy. Both passed unchanged on targeted rerun.
+- Root acp-client `bun test --timeout 30000 ./test/native/{workspace,functions,context-budget,host}.test.ts`
+  passed 49 tests.
