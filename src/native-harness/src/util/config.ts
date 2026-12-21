@@ -56,7 +56,7 @@ function baseUrl(value: unknown): string {
 /** Validate without side effects. Only explicitly requested legacy imports may
  * fill absent policy fields; partly specified modern configs are invalid. */
 export function validateManagedConfig(input: unknown, legacy = false): ManagedConfig {
-  const raw = record(input, "config"); keys(raw, ["version", "system", "model", "defaultPolicy", "policies", "timelineTools", "limits", "webSearch", "webFetch", "mcpServers"], "config");
+  const raw = record(input, "config"); keys(raw, ["version", "system", "model", "defaultPolicy", "policies", "timelineTools", "limits", "webSearch", "webFetch", "mcpServers", "shell"], "config");
   if (raw.version !== 1) fail("config.version", "expected version 1");
   if (typeof raw.system !== "string") fail("config.system", "expected a string");
   const model = record(raw.model, "config.model");
@@ -119,6 +119,20 @@ export function validateManagedConfig(input: unknown, legacy = false): ManagedCo
     if (unattendedTurns === undefined && mcpCallTimeoutMs === undefined) return fail("config.limits", "expected at least one limit");
     limits = { ...(unattendedTurns === undefined ? {} : { unattendedTurns }), ...(mcpCallTimeoutMs === undefined ? {} : { mcpCallTimeoutMs }) };
   }
+  let shell: ManagedConfig["shell"];
+  if (raw.shell !== undefined) {
+    const value = record(raw.shell, "config.shell");
+    keys(value, ["keepEnv"], "config.shell");
+    shell = {};
+    if (value.keepEnv !== undefined) {
+      if (!Array.isArray(value.keepEnv)) return fail("config.shell.keepEnv", "expected an array of environment variable names");
+      shell.keepEnv = value.keepEnv.map((entry, index) => {
+        if (typeof entry !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(entry))
+          return fail(`config.shell.keepEnv[${index}]`, "expected an environment variable name");
+        return entry;
+      });
+    }
+  }
   const web = validateWebConfig({ webSearch: raw.webSearch, webFetch: raw.webFetch });
   if (!web.ok) return fail("config", web.error.message);
   let mcpServers: ManagedConfig["mcpServers"];
@@ -126,7 +140,7 @@ export function validateManagedConfig(input: unknown, legacy = false): ManagedCo
     try { mcpServers = validateMcpServers(raw.mcpServers); }
     catch { return fail("config.mcpServers", "invalid server declaration"); }
   }
-  return { ...web.value, ...(mcpServers === undefined ? {} : { mcpServers }), ...(limits ? { limits } : {}), ...(typeof raw.timelineTools === "boolean" ? { timelineTools: raw.timelineTools } : {}), version: 1, system: raw.system as string, model: selectedModel, defaultPolicy, policies };
+  return { ...web.value, ...(shell ? { shell } : {}), ...(mcpServers === undefined ? {} : { mcpServers }), ...(limits ? { limits } : {}), ...(typeof raw.timelineTools === "boolean" ? { timelineTools: raw.timelineTools } : {}), version: 1, system: raw.system as string, model: selectedModel, defaultPolicy, policies };
 }
 
 /** Resolve only at execution open, never during validation or import. */

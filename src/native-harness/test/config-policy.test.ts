@@ -25,6 +25,14 @@ test("configuration validation identifies fields and upgrades only complete lega
   expect(() => validateManagedConfig({ ...value, model: { ...value.model, script: " " } })).toThrow("config.model.script");
   expect(() => validateManagedConfig({ ...value, extra: true })).toThrow("config.extra");
 });
+test("shell.keepEnv accepts inherited names only and detaches the validated list", () => {
+  const keepEnv = ["GH_TOKEN", "NPM_TOKEN"];
+  const config = validateManagedConfig({ ...value, shell: { keepEnv } });
+  keepEnv.pop();
+  expect(config.shell?.keepEnv).toEqual(["GH_TOKEN", "NPM_TOKEN"]);
+  for (const shell of [null, { env: {} }, { keepEnv: "GH_TOKEN" }, { keepEnv: ["KEY=value"] }, { keepEnv: [1] }])
+    expect(() => validateManagedConfig({ ...value, shell })).toThrow("config.shell");
+});
 test("JSON input rejects duplicate keys including escaped spellings", async () => {
   const { parseUniqueJson } = await import("../src/util/json.ts");
   expect(() => parseUniqueJson('{"config":{"policy":1,"\\u0070olicy":2}}')).toThrow("Duplicate field");
