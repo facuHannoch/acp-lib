@@ -39,3 +39,31 @@ test("create, view and executable reopen distinguish missing, changed and omitte
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("a fresh view-only endpoint cannot rebind a workspace when a channel policy is missing", async () => {
+  const home = mkdtempSync(join(tmpdir(), "workspace-view-"));
+  const sessionId = "view";
+  let harness = createInProcessHarness({ home });
+  try {
+    await harness.client.initialize();
+    await harness.client.createSession({ sessionId, config, cwd: home, participants: [], channels: {} });
+    await harness.client.createChannel({ channel: "a", policy: "default" });
+    await harness.close();
+
+    harness = createInProcessHarness({ home });
+    await harness.client.initialize();
+    const incompatible = { ...config, defaultPolicy: "other", policies: { other: config.policies.default } };
+    await expect(harness.client.openSession({ sessionId, config: incompatible, cwd: join(home, "changed") }))
+      .rejects.toMatchObject({ code: "invalid_state" });
+    expect((await harness.client.openSession({ sessionId, config: incompatible })).workspace?.cwd).toBe(home);
+    expect((await harness.client.status()).execution).toBe("incompatible");
+    await harness.close();
+
+    harness = createInProcessHarness({ home });
+    await harness.client.initialize();
+    expect((await harness.client.openSession({ sessionId, config })).workspace?.cwd).toBe(home);
+  } finally {
+    await harness.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
