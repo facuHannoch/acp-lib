@@ -74,3 +74,21 @@ can move at a clean handoff.
 [Deferred ideas](todos/) can stay there until they become numbered work items.
 [Business rules](BUSINESS_RULES.md) track adjustable defaults and behavioral
 tradeoffs alongside the specs that own them.
+
+## Release 0.13.15e-alpha.1
+
+Prepared 2026-12-21 (UTC-3) by harneus-b on `aiagent/harneus-b`, a fast-forward
+of `c` (`f6e91582`). Not pushed or published. It includes:
+
+- [Input size and request sizing 0003](bounded-context/0003-AMENDMENT-input-and-sizing/SPEC.md):
+  256 KiB transport-only input limit for plain and mixed inputs, 4 bytes per token
+  with calibration, take allowance and history read sized from the model budget,
+  latest web, MCP and shell results kept whole, one smaller retry on a provider
+  context rejection.
+- [Shell and edit 0001](shell-execution/0001-DESIGN/SPEC.md): session workspace,
+  foreground and background `shell` with `shell_job`, `edit`, the harness result
+  store and `read_tool_result` with `pattern`, ask by default.
+- Faster SQLite session creation.
+
+Next: push, publish and run Hub acceptance for both items with cod2's procedure
+(artifact `art-f4360a4222030c14`).
