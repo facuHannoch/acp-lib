@@ -285,3 +285,20 @@ In a temporary diagnostic variant, grouping SCHEMA and installReadIndexes
 in one transaction with synchronous=FULL retained reduced sequential create
 medians to 326 ms unbound and 334 ms bound (six each). This suggests a
 follow-up for SQLite startup. No production code or test deadlines changed.
+
+## 2026-12-21 15:37 (UTC-3) · cod2 · M5 gate on 4b2c52a2
+
+All 15 draft commits rebased unchanged by range-diff. Both typechecks and
+diff checks passed. Kept the SQLite startup experiment separate.
+
+- Harness `bun test --timeout 30000 ./test` ran 676 tests across 106 files.
+  671 passed, three image checks skipped (ffmpeg and ffprobe absent), two
+  failed. The stdio suspension case hit the two-second session/create RPC
+  deadline and passed on rerun. Exa HTTPS CONNECT failed again in Undici
+  7.29.0 with setTypeOfService EBADF on Bun 1.4.5. The same test reproduced
+  the error on an unmodified archive of 4b2c52a2 with the same dependencies.
+- Root `bun test --timeout 30000 ./test/native` ran 311 tests in 35 files.
+  308 passed. Three checkpoint cases timed out (permission responder, consumer
+  timeout and reattachment). The reattachment test also left its wait for
+  Alice's tool outstanding after session/create timed out. All three passed
+  on targeted reruns with the original deadlines.
