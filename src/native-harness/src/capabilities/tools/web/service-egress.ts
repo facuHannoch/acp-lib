@@ -65,8 +65,16 @@ export function fixedServiceTransport(origin: string, egress: ServiceEgress, fix
       if (proxy) tunnel = await proxySocket(proxy);
       signal.throwIfAborted();
       const connector = undici.buildConnector({ ...tls(destination), allowH2: false });
+      // undici 7.29 calls socket.setTypeOfService on every request. Bun's TLS
+      // socket layered on the CONNECT tunnel has no file descriptor, so that
+      // call throws EBADF. Type of service is a TCP option that belongs to the
+      // proxy connection, not the tunneled TLS stream, so drop it there.
       dispatcher = new undici.Client(origin, { connect: (options, callback) =>
-        connector({ ...options, httpSocket: tunnel }, callback) });
+        connector({ ...options, httpSocket: tunnel }, (...result) => {
+          const socket = result[1];
+          if (tunnel && socket) Object.defineProperty(socket, "setTypeOfService", { value: undefined, configurable: true });
+          callback(...result);
+        }) });
       const response = await dispatcher.request({ path, method: "POST", headers, body, signal });
       response.body.on("error", () => {});
       if (response.statusCode >= 300 && response.statusCode < 400) throw new ServiceTransportError("Service redirect refused");
