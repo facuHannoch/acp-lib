@@ -1116,7 +1116,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
       // `suspended`, so settle it only after the turns below have ended.
       const reopened = tables.channels().filter(channel => channel.lifecycle === "suspending");
       for (const channel of reopened) tables.putChannel({ ...channel, lifecycle: "open" });
-      const ended = tables.turns().filter(turn => turn.state.status === "running" || (suspending && turn.state.status === "suspended" && !held(turn)))
+      const ended = tables.turns().filter(turn => turn.state.status === "running" || ((suspending || holds.has(turn.channelId)) && turn.state.status === "suspended" && !held(turn)))
         .map(turn => full(interrupt(turn, "interrupted", reason)));
       if (suspending) meta.lifecycle = "running";
       if (ended.length || suspending || reopened.length) seq(meta);
@@ -1163,7 +1163,7 @@ export function createEngine(tables: Tables, ownerKey: string, release: () => vo
       const result = run(meta => {
         const channel = channelOf(channelId);
         if (channel.lifecycle !== "open") return view(channel);
-        const pending = holdForResources || tables.liveTurn(channelId)?.state.status === "running";
+        const pending = (holdForResources && meta.lifecycle !== "suspended") || tables.liveTurn(channelId)?.state.status === "running";
         const row: ChannelRow = { ...channel, lifecycle: pending ? "suspending" : "suspended" };
         tables.putChannel(row); seq(meta);
         return view(row);
