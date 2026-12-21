@@ -1,6 +1,6 @@
 # Native harness work
 
-Updated: 2026-11-20.
+Updated: 2026-12-21.
 
 The coordinator updates this index when a work item's status, dependency, or next
 action changes. Implementers and reviewers record revisions, findings, and test
@@ -27,10 +27,11 @@ amendment is proposed.
 | [Channel messaging 0001 · External notices](channel-messaging/0001-DESIGN-external-notices/SPEC.md) | Generic Gate 2 accepted | Generic behavior approved at `f522072`, closure at `713a76a`. Worker delivery must prove recovery from a committed final ACP worker record and the uncertainty fallback. |
 | [Web tools 0001 · Search and page fetching](web-tools/0001-DESIGN/SPEC.md) | Proposed for M2 | Define the rest of the initial tool set before starting implementation. |
 | [Web tools 0002 · Service egress](web-tools/0002-AMENDMENT-service-egress/SPEC.md) | Proposed | Shared proxy transport for fixed-origin built-ins. Exa search and fetch are the first callers. [Plan](web-tools/0002-AMENDMENT-service-egress/PLAN.md). |
-| [Shell execution 0001 · Shell tool](shell-execution/0001-DESIGN/SPEC.md) | Proposed for M2 | Foreground and tracked background execution, per-call timeouts, and scoped output. |
+| [Shell execution 0001 · Shell and edit tools](shell-execution/0001-DESIGN/SPEC.md) | Assigned to cod2 | Revision 4 after two reviews. Workspace, foreground and background shell, `edit`, harness result store. Starts at M0 after the input-sizing M0 lands. [Plan](shell-execution/0001-DESIGN/PLAN.md). |
 | [Timeline retrieval 0001 · Search and read](timeline-retrieval/0001-DESIGN/SPEC.md) | Gate 1 accepted | Runtime approved at `67072c5`, closure at `6be4a76`, integrated into `alpha` at `f0eb7d8`. |
 | [Bounded context 0001 · Inference context](bounded-context/0001-DESIGN/SPEC.md) | Gate 1 drafted | Review [decision 0026](../decisions/0026-bounded-context.md) before bounded storage reads in Gate 2. |
 | [Bounded context 0002 · Model-aware budget amendment](bounded-context/0002-AMENDMENT-model-budget/SPEC.md) | Implemented | Managed budget goes through acp-client. The offline Hub definition snapshot exercises sizing through the host catalog. [Decision 0037](../decisions/0037-managed-context-budget.md). |
+| [Bounded context 0003 · Input size and request sizing](bounded-context/0003-AMENDMENT-input-and-sizing/SPEC.md) | Assigned to cod1 | Revision 5 after two reviews. Transport-only input limit, ratio estimate with calibration, one smaller retry on overflow. M0 lands first on `aiagent/harneus-b`. [Plan](bounded-context/0003-AMENDMENT-input-and-sizing/PLAN.md). |
 | [Attachments 0001 · Files and image input](attachments/0001-DESIGN/SPEC.md) | Proposed for v1 | Parallel candidate while routines are in flight. Review the attachment contract first. [Plan](attachments/0001-DESIGN/PLAN.md). |
 | [Tools and callbacks 0003 · Attachment tools](tools-and-callbacks/0003-DESIGN-attachment-tools/SPEC.md) | Proposed for v1 | `copy_attachment` and `share_attachment` build on the attachment store, tool lifecycle, and shell runner. |
 | [Tools and callbacks 0004 · Reminder and routine tools](tools-and-callbacks/0004-DESIGN-reminder-tools/SPEC.md) | R-H1 assigned | Cod1a drafts the one-off wire contract from `723d438` and Clad1a reviews. Approval unlocks acp-client R8 wire work. [Plan](tools-and-callbacks/0004-DESIGN-reminder-tools/PLAN.md). |

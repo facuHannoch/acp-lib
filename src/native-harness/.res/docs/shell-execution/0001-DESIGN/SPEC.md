@@ -17,6 +17,12 @@ adds harness-owned [long output](#long-output), makes `shell` and `edit` ask by
 default, replaces the environment allowlist with inheritance minus secrets,
 narrows the outside-workspace check to `edit`, and adds the edit write rules.
 
+Revision 4 (2026-12-21) follows the [second review](reviews/0002-review.md): a
+16 KiB output view kept whole while latest, `read_tool_result` always allowed,
+`pattern` defined, background-job contracts, the workspace set only by an
+executable open, a config keep-list instead of host-passed variables, named
+storage versions, and the handoff replaced by the [plan](PLAN.md).
+
 ## Session workspace
 
 The workspace is the directory an Agent works in. It is the default `cwd` for
@@ -27,19 +33,26 @@ The workspace is the directory an Agent works in. It is the default `cwd` for
   the same way in ACP `session/new`.
 - **Stored with the session.** Background jobs, reminders and recovered turns know
   the workspace before any later open.
-- **The latest open wins.** An open with `cwd` replaces the stored value, and an
-  open without one keeps it. The new value applies from the next model call;
-  a command already running keeps its directory. A session moved to another
-  machine can therefore rebind its workspace. The load view reports the current
-  value.
+- **Set by an executable open.** An executable `session/create` or `session/open`
+  with `cwd` replaces the stored value, and one without `cwd` keeps it. A
+  repeated open of an already-open session is a view only, as today
+  (`server.ts:323-327`): a `cwd` that differs from the stored one is rejected
+  with `invalid_state`. A new directory takes effect at the next executable open.
+  A session moved to another machine rebinds its workspace that way. There is no
+  way to clear a workspace in this delivery.
+- **Not exported.** The workspace is machine-specific. Session export leaves it
+  out, and an imported session has none until an open supplies one.
 - **Hosts.** acp-client sends `conversationDefaults.cwd`, the value it already
-  passes to ACP agents. The standalone CLI takes `--cwd`, defaulting to its process
-  directory. The harness does not depend on acp-client for any of this.
+  passes to ACP agents. The standalone CLI sends `--cwd` or its process
+  directory on create, and on resume only when `--cwd` is given, so resuming from
+  another directory doesn't silently move the workspace. The harness does not
+  depend on acp-client for any of this.
 - **No workspace, no tools.** Without a workspace, `shell` and `edit` are not
   offered. The harness never guesses a directory. Its own home holds session
   storage and is not a workspace.
-- **Missing directory.** If the workspace does not exist at dispatch, the call is
-  rejected with a typed error and no process starts.
+- **Missing directory.** An open with a missing directory is accepted and the load
+  view reports `available: false`. A `shell` or `edit` call is then rejected at
+  dispatch with `workspace_unavailable` and no process starts.
 
 ### Workspace guidance for the model
 
@@ -54,74 +67,19 @@ must not need to guess whether it can see files.
 - `cwd` is optional on `session/create` and `session/open`.
 - The load view reports `workspace: { cwd, available }`, where `available` says
   whether the directory exists now. Without a workspace the field is absent.
-- The storage format version goes up by one. Sessions written by an older
-  harness open with no workspace until an open supplies one. An older harness
-  refuses the new format as it does any newer version.
+- Storage keeps the workspace in its own table, layered like the web (physical
+  format 10) and attachment (9) tables: physical format 11, keeping the prior
+  logical format as its base (`engine.ts:236-245`). Sessions written by an older
+  harness open with no workspace. An older harness refuses format 11 as it does
+  any newer version. The archive version is unchanged because the workspace is
+  not exported.
 
 ## Implementation handoff
 
-Give the implementation agent this spec and a committed base revision. Work
-in a separate branch and worktree so other harness changes can proceed.
-The assignment is to deliver an independently tested shell capability and
-the integration handoff described below.
-
-### Files and dependency boundary
-
-- Keep the tool definition, validation, runner, output handling, and job
-  manager under `src/capabilities/tools/shell/`. Keep tests under
-  `test/shell/` and shell-specific fixture code alongside them. These paths
-  are relative to the native harness package.
-- Depend on stable harness contracts for shared types. Keep provisional
-  launcher, lifecycle, output storage, and completion-delivery interfaces
-  in the shell module. Exercise them through a test assembly with an injected
-  execution environment, controllable dependencies, and the real Linux runner.
-- Leave shared session assembly, runtime tool registration, protocol, kernel,
-  common storage formats, and ACP-client launcher wiring for the integration
-  pass. When an existing interface falls short, record the exact missing
-  operation and the proposed caller and result. Implement and test the shell
-  side against the injected interface and continue with the other acceptance
-  cases. Shared contract changes go through the harness decision process.
-
-### Work through these checkpoints
-
-1. **Definition and validation.** Implement the shell input and result
-   contract below. Test that invalid input and unavailable execution fail
-   before the runner is called. Use the existing tool-result byte ceiling for
-   the complete inline preview. Keep the naming and shape of job inspection
-   operations local to the capability until integration.
-2. **Foreground and deadlines.** Use harmless commands in temporary
-   workspaces to verify effective working directory, exit status, stdout and
-   stderr, clipping, and timeout and cancellation cleanup. Include a child
-   that holds an output pipe after the shell exits. Verify whether cleanup is
-   confirmed under the chosen containment and report uncertain when it
-   cannot be confirmed.
-3. **Background jobs.** Verify that launch returns before completion, that
-   the owner can inspect output and cancel, and that another channel cannot
-   use the job ID. Test channel suspension, session shutdown, and a launch
-   that races with suspension by invoking the lifecycle interface directly.
-   Deliver completion to the fixture notice sink with a stable identity.
-   A delivery retry must preserve the outcome and must never execute the
-   command again.
-4. **Replacement and handoff.** Give the runner ownership of live jobs.
-   A reconnect to the same runner can inspect existing jobs when their
-   identities are available. For a replaced runner, recover only outcomes
-   that can be established from recorded evidence and report uncertainty
-   for unresolved jobs. Process survival across runner replacement is outside
-   the initial guarantee. Demonstrate the chosen ownership and recovery
-   behavior with controlled fixtures.
-
-Keep a `LOG.md` beside this spec with completed checkpoints, commands and
-results, and gaps. Make routine choices within the contract and record them.
-When a fixture fails, diagnose and rerun it. If shared wiring is needed,
-capture the dependency and continue all capability work that can be verified
-in isolation. The handoff includes the exact candidate revision, passing
-focused tests and harness typecheck, and the seams required for integration.
-
-The integration pass verifies model-facing registration, real policy and
-approval decisions, scoped `read_tool_result` reads, lifecycle calls, and
-completion notices through managed stdio. It also verifies the production
-execution boundary in the chosen deployment. The capability gate can finish
-while those integration checks are pending.
+The [plan](PLAN.md) replaces the earlier checkpoint list. It gives the
+milestones, the files they touch, the review gates and the merge order with the
+parallel input-sizing work. The implementer keeps the [log](LOG.md) with
+completed milestones, commands and results, and gaps.
 
 ## Tool contract
 
@@ -166,29 +124,44 @@ acp-client or a host callback. This follows OpenCode, Claude Code and Pi: the
 full output goes to a file, the model sees a bounded view, and it reads the rest
 through a tool that needs no approval. This decision may be revisited.
 
-- **Bounded view.** When stdout or stderr exceeds the
-  [business-rules limits](../../BUSINESS_RULES.md#shell-and-edit), the result
-  shows the head and the tail of each stream and says how much was omitted.
-  Exit status and metadata are always present. The complete result stays within
-  the inline result limit.
+- **Bounded view.** The complete serialized result stays within the inline
+  result limit of 16 KiB (`TOOL_LIMITS.inlineBytes`). When stdout and stderr
+  don't fit, the result shows the head and the tail of each stream and says how
+  much was omitted. Exit status and metadata are always present.
+- **Kept whole while latest.** `shell` and `read_tool_result` set
+  `keepLatestWhole` (defined in the
+  [input sizing amendment](../../bounded-context/0003-AMENDMENT-input-and-sizing/SPEC.md)),
+  so their latest result reaches the model uncut. Older results are shortened
+  like other tool results.
 - **Harness result store.** The complete output is written to a file under the
   harness home, scoped to the session and channel, and gets a result ID. The
   store is local to the harness and survives a harness restart until it expires.
-- **Reading it back.** `read_tool_result` reads harness-stored results first and
-  falls back to the host executor only for host function results. It keeps the
-  existing `offset` and `length` arguments and channel scoping, and gains an
-  optional `pattern` that returns matching lines with line numbers, bounded by
-  the per-read size. Reading needs no approval and works without a workspace.
+  `ResultReference` gains a producer marker (`source: "harness" | "host"`) and
+  allows durable results that still expire (`contracts/tools.ts:59-62`).
+- **Reading it back.** `read_tool_result` routes by the producer marker: the
+  harness store, or the host executor for host function results. It keeps the
+  existing `offset` and `length` arguments and channel scoping.
+- **`pattern`.** An optional literal string, with optional `ignoreCase`. The
+  read returns matching lines with their 1-based line numbers, up to the per-read
+  size. `offset` is then a line number to resume from, and the result gives
+  `next_offset` when more matches remain. Regular expressions are not supported.
+- **Always allowed.** `read_tool_result` only reads the calling channel's own
+  results, so it is exempt from policy: no approval, and the fallback can't hide
+  it. This amends 0016.
 - **Path for shell users.** When the session has `shell`, the result also gives
   the file path so the model can use `grep`, `jq` or `tail`. Those reads are
-  ordinary `shell` calls under the shell's policy.
+  ordinary `shell` calls under the shell's policy. The path is not
+  channel-scoped: any channel with `shell` can read any file the harness user
+  can, including another channel's output.
 - **Expiry.** Stored output is deleted after the retention period in business
   rules. A read after expiry returns `result_expired`; the original tool outcome
   is unchanged.
 
-`read_tool_result` is offered whenever `shell` or a host catalog is offered, so
-the offered list stays stable within a session. Today it is offered only with a
-catalog.
+`read_tool_result` is offered and dispatched whenever `shell` or a host catalog
+is offered, so the offered list stays stable within a session. Today both depend
+on a catalog (`index.ts:141-153`). `shell`, `edit`, `shell_job` and
+`read_tool_result` are reserved names that catalog tools can't use
+(`index.ts:110`).
 
 ## Permission and dispatch
 
@@ -209,6 +182,7 @@ Codex. A policy allows or denies them by naming them. The policy `fallback`
 does not apply to them, so existing configs whose fallback is allow, including
 legacy configs, get the tools with approval rather than silently unrestricted.
 This mirrors the existing rule that MCP needs an explicit decision.
+`outsideWorkspace` is part of the policy fingerprint (`resolve.ts:30-37`).
 
 **Outside the workspace.** Paths there are allowed, not blocked. An `edit` whose
 resolved path is outside the workspace is checked against a typed policy field,
@@ -240,8 +214,11 @@ A runner for a different environment can be added later behind the same contract
 so proxies, toolchains and version managers work. Before spawning, the runner
 removes the credentials the harness itself uses (every variable named as a
 credential reference in managed config) and any variable whose name contains
-`KEY`, `SECRET`, `TOKEN` or `PASSWORD`. The host can pass extra variables for
-commands at open. A test verifies that `env` inside a command shows no provider
+`KEY`, `SECRET`, `TOKEN` or `PASSWORD`. Agent config can name variables to keep
+despite the filter, `shell.keepEnv: ["GH_TOKEN", "NPM_TOKEN"]`; only names are
+configured and the values come from the harness environment. Harness credential
+references can't be kept. Codex's config include and exclude lists work the
+same way. A test verifies that `env` inside a command shows no provider
 key.
 
 **Boundary.** Commands run as the harness's user, as in OpenCode, Pi and Hermes.
@@ -303,9 +280,28 @@ continue. Preserve an outcome already recorded before cancellation. Keep
 undelivered notices pending until the channel can accept them again. Resume
 makes those notices eligible for delivery and leaves cancelled jobs terminal.
 
-The implementation must document where job records live, which jobs survive
-harness or runner restart, how output is retained, and how channel deletion
-and session-wide lifecycle operations affect jobs. After a failure, report
+**Job contracts.**
+
+- **Records.** Jobs are recorded in harness storage (in the workspace table's
+  format) with ID, owner channel, launching turn and call, command, directory,
+  state, outcome and output result ID. A job record is written before launch.
+- **Tool.** One tool, `shell_job({ id, action: "status" | "output" | "cancel" })`,
+  offered with `shell`. It only acts on the calling channel's jobs, so it is
+  exempt from policy like `read_tool_result`. Output goes to the harness result
+  store and is read with `read_tool_result`.
+- **Completion notice.** Delivered through the external notice path, which
+  already has a stable item ID (`contracts/agent.ts`): `itemId` is `job:<id>`, so
+  a retried delivery is idempotent. `policyNames` are those of the launching
+  turn. `ChannelNotice` is unchanged.
+- **Lifecycle hooks.** Generic resource hooks for channel suspension and
+  deletion, session stop and process replacement, so the kernel and storage
+  don't know about jobs. Channel deletion cancels the channel's jobs.
+- **Restart.** Running jobs don't survive a harness restart. On open, a job left
+  running is marked `uncertain` with any output captured, and a completion
+  notice says so.
+
+The implementation documents how channel deletion and session-wide lifecycle
+operations affect jobs, following these rules. After a failure, report
 uncertainty when the outcome cannot be established. Preserve the original
 job identity and never relaunch a command to recover its result.
 
@@ -362,8 +358,10 @@ agents without a shell need to inspect files.
    output pipe open.
 4. Show that the original turn ends while the
    job runs, then observe completion waking an unattached idle channel and
-   steering an active channel. Verify status, output, cancellation, and retry
-   of a lost completion receipt without another launch.
+   steering an active channel. Verify `shell_job` status, output and
+   cancellation, that another channel can't use the job ID, and retry of a lost
+   completion receipt without another launch. After a harness restart, a job
+   that was running is reported `uncertain`.
 5. Let the launching turn finish, then suspend its idle channel while both
    channels have jobs. Verify that suspension acknowledges confirmed termination
    of its job and the other job continues. Check the launch race, pending status
@@ -371,12 +369,15 @@ agents without a shell need to inspect files.
    the interrupted job runs only once.
 6. **Workspace.** Create a session with `cwd`, then verify:
    - an omitted `cwd` runs there, and a relative `cwd` resolves against it;
-   - reopening with a different `cwd` rebinds it, and the load view reports it;
+   - an executable reopen with a different `cwd` rebinds it and the load view
+     reports it; a repeated view open with a different `cwd` is `invalid_state`;
+   - export leaves the workspace out; CLI resume without `--cwd` keeps it;
    - a session without a workspace offers neither `shell` nor `edit`;
-   - a missing workspace directory rejects the call before any process starts.
+   - a missing directory shows `available: false` and the call fails with
+     `workspace_unavailable` before any process starts.
 7. **Environment.** With a provider key and a `*_TOKEN` variable in the harness
    environment, `env` inside a command shows neither. `PATH`, ordinary inherited
-   variables and host-supplied variables are present.
+   variables and a `GH_TOKEN` named in `shell.keepEnv` are present.
 8. **Edit.**
    - Covers exact, `replaceAll`, whitespace-tolerant, `not_found` and `ambiguous`
      replacements.
@@ -389,10 +390,11 @@ agents without a shell need to inspect files.
    `edit` target outside the workspace, including through a symlink, asks by
    default and is allowed or denied when `outsideWorkspace` says so. A
    scripted scenario reproduces the glasses-transport-f request ("check
-   ./agents-even"). The agent lists the directory with `shell` and makes no web
-   calls.
+   ./agents-even"): the request offers `shell` with the workspace path in its
+   description, and the scripted `shell` call lists the directory.
 10. **Long output.** A command printing more than the view limits returns head,
     tail and a result ID. With no host connected, `read_tool_result` reads it by
-    offset and by `pattern` without approval. Another channel gets
+    offset and by `pattern` without approval, even with a deny fallback. The
+    latest result reaches the model uncut. Another channel gets
     `result_forbidden`. After expiry the read returns `result_expired`. With a
     workspace, the result also gives the file path.

@@ -51,3 +51,20 @@ How each finding is handled:
   fixture and model ID applied. Hard-coded 8192 tests are a PLAN item.
 
 PLAN not written yet.
+
+## 2026-12-21 (UTC-3) · harneus-b · review 0002 and revision 5
+
+[Review 0002](reviews/0002-review.md) covered both work items. RP decisions:
+
+- Mixed-part inputs get the same 256 KiB text limit (amends 0033).
+- Parallel implementation: cod1 implements this plan, cod2 the shell plan,
+  harneus-b reviews gates. This M0 lands first on `aiagent/harneus-b`; cod1
+  merges first in shared files, cod2 rebases. Decision 0045 reserved.
+
+Applied: take allowance and history read at the minimum ratio of 2 (S-M2);
+fixed overhead is the largest offer across configured policies (S-M3); the
+allowance is a storage open option reaching every take path (S-M4); reconcile
+marks oversized items omitted (S-M5); context-limit variants listed (S-M6);
+only taken inputs required (S-M7); scenario contract moved to M0 (S-M8);
+`keepLatestWhole` generalizes the web/MCP rule for the shell (X-B1); minors
+applied, including M3 split into kernel, storage and interface commits.

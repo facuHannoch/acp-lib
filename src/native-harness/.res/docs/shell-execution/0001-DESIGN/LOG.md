@@ -78,3 +78,24 @@ RP decisions (2026-12-21), applied to the spec:
 - Background jobs ship in this delivery (plan M5).
 - Work split: cod1 implements input sizing, cod2 implements shell, harneus-b
   coordinates and reviews milestone gates.
+
+## 2026-12-21 (UTC-3) · harneus-b · review 0002 and revision 4
+
+[Review 0002](reviews/0002-review.md) covered both work items. RP decisions:
+
+- Output view stays within the 16 KiB inline limit (H-M1).
+- Host-passed command variables dropped; agent config `shell.keepEnv` names
+  inherited variables to keep despite the secret filter, as in Codex (H-M5).
+- The workspace is set only by an executable open; a view open with a different
+  `cwd` is `invalid_state`; not exported (H-M4).
+
+Applied: latest `shell`/`read_tool_result` results kept whole through
+`keepLatestWhole` from the input-sizing amendment (X-B1); `read_tool_result` and
+`shell_job` exempt from policy (H-M2); job contracts (records, `shell_job`,
+completion via external notices with `itemId: job:<id>`, lifecycle hooks,
+`uncertain` after restart) moved to M0 (H-M3); storage format 11 layered like
+web and attachments, archive unchanged; `ResultReference.source`; `pattern` is
+literal with `ignoreCase`; path scoping stated; reserved names and policy
+fingerprint; missing directory is a dispatch error; CLI resume keeps the
+workspace; AC9 rewritten; handoff section and implementation brief replaced by
+the plan. Merge order with cod1 in PLAN M0. Decisions 0046–0048 reserved.

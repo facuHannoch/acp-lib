@@ -2,14 +2,15 @@
 
 Date: 2026-12-21
 
-Status: Draft for review, revision 4.
+Status: Draft for review, revision 5.
 Amends [bounded context](../0001-DESIGN/SPEC.md), the
 [model-aware budget amendment](../0002-AMENDMENT-model-budget/SPEC.md) section
 "Measuring and fitting a request",
 [decision 0019](../../../decisions/0019-model-execution.md) (live queue),
-[decision 0026](../../../decisions/0026-bounded-context.md) (admission) and
+[decision 0026](../../../decisions/0026-bounded-context.md) (admission),
+[decision 0033](../../../decisions/0033-managed-attachments.md) (text of mixed-part inputs) and
 [decision 0037](../../../decisions/0037-managed-context-budget.md) (context
-rejections). Attachment limits are unchanged.
+rejections). Attachment file limits are unchanged.
 
 Prompted by the [12-21 native harness gaps report](../../todos/12-21-REPORT-native-harness-gaps.md),
 Gaps 2 and 3. The research is summarized [below](#reference-harnesses).
@@ -19,6 +20,11 @@ OpenCode, Pi and Hermes do (no message limit, never truncate, shrink and retry
 once on overflow) and redoes the storage read and take so they can be built.
 What stays fixed is what makes the harness unique: the single timeline, parallel
 conversations, durable pending inputs and policies.
+
+Revision 5 follows the [second review](reviews/0002-review.md): one text limit for
+plain and mixed-part inputs, a take allowance that survives calibration, only taken
+inputs required, the context-limit variants spelled out, and a generic rule that
+keeps the latest result of selected tools whole.
 
 ## Problem
 
@@ -49,8 +55,11 @@ protocol can carry.
 ### 1. Admission: transport limit only
 
 - An input's text is measured as `JSON.stringify(text)` in UTF-8 bytes, quotes
-  included. For mixed parts, the text parts are summed; attachments keep their
-  own 20 MiB limit.
+  included, of the text as stored. Mixed-part text is stored joined with `"\n"`
+  (`engine.ts:529`) and measured the same way. The same limit applies to plain
+  and mixed-part inputs: `ATTACHMENT_LIMITS.inputBytes` (8 KiB,
+  `contracts/attachments.ts:32`) is replaced by it, amending 0033. Attachment
+  files keep their own 20 MiB limit.
 - Over `MAX_INPUT_ENCODED_BYTES = 256 KiB`, the input is refused with the new
   `SendResult` code `input_too_large` and `{ maxBytes, actualBytes }`. Nothing is
   stored. The message points to file attachments.
@@ -63,9 +72,12 @@ protocol can carry.
 ### 2. Frames and the live queue
 
 - Events never embed the text of several inputs. `turn_started` and `turn_took`
-  carry input IDs. Content is returned per input (history pages, `readTracked`),
-  and one input always fits a frame because of the admission limit. Mixed-part
-  inputs follow the same rule.
+  carry input IDs. Content is returned per input (history pages), and one input
+  always fits a frame because of the admission limit. Mixed-part inputs follow
+  the same rule.
+- `channel/reconcile` (`interfaces/protocol/operator.ts`) marks an item
+  `omitted` when including it would push the response over the frame, as
+  history pages already do. The client reads it through a history page.
 - The live queue always admits one event while it drains, whatever its size up
   to a frame. The 1 MiB bound applies to events queued behind it. This amends
   the 0019 queue rule. Two full-size events in a row no longer fail the
@@ -77,27 +89,46 @@ Taking pending inputs at a boundary is specific to this harness and stays.
 
 - Inputs stay separate messages and are never concatenated. At most 16 per
   boundary.
-- At open, the harness computes a **take allowance in bytes**:
-  `(input budget − fixed overhead) / 2 × bytes per token`, where the fixed overhead
-  is the estimated system prompt and tool offer at open. It stays fixed for the
-  session, so storage keeps comparing bytes only. The same value is passed to the
-  routine paths (`initialIntakeHasParticipant`, `routineHeldChannels`, the
-  routine-fire check).
-- Inputs are taken in order while their measured bytes fit the allowance, and
-  always at least one. The rest wait for the next boundary.
+- At each executable open, the harness computes a **take allowance in bytes**:
+  `(input budget − fixed overhead) / 2 × 2`, using the minimum ratio of 2 bytes
+  per token so the allowance still fits after calibration lowers the ratio.
+- The **fixed overhead** is the system prompt plus the largest tool offer across
+  the session's configured policies, with the host catalog and MCP tools known at
+  open, estimated at the same minimum ratio. It is recomputed only at the next
+  executable open.
+- The allowance is passed to storage as an open option, before `recover()`, so
+  every storage-side take path uses it: `boundaryPending`,
+  `initialIntakeHasParticipant`, `routineHeldChannels` (also run by
+  `refreshReminderWake` and `recover()`), the routine-fire check
+  (`engine.ts:869`) and reminder archive validation (`reminder-archive.ts:103`).
+  The kernel receives the same value instead of the static `CONTEXT_LIMITS`.
+  Without a harness open (archive tools, tests), storage uses the legacy
+  allowance.
+- Take measures stored text as raw UTF-8 bytes, as today. Inputs are taken in
+  order while their bytes fit the allowance, and always at least one. The rest
+  wait for the next boundary.
 - Images are not counted in take. They are sized at build.
 - Without a profile, the input budget is the legacy 13,312 tokens
   (16,384 − 2,048 − 1,024).
 
 ### 4. Storage read: required rows always, history fills the rest
 
-- The taken inputs and the open turn's rows are required and always read in full.
-  The `maxInputBytes` and take-total checks in `inference.ts:47-49` and the
+- The taken inputs are required and always read in full, whatever their size.
+  The 64-record cap doesn't apply to them (there are at most 16). Rows that are
+  required today stay required. The open turn's other rows stay optional and
+  trimmable, as today (`inference.ts:96-113`).
+- The `maxInputBytes` and take-total checks in `inference.ts:47-49` and the
   `session.ts:26` invariant are removed.
-- History is read newest first until the remaining token budget is used, measured
-  with the same bytes-per-token ratio. `maxReadBytes` becomes this derived value
-  instead of 256 KiB, computed at open. `maxReadRecords` and
+- History is read newest first up to `maxReadBytes`, which becomes the remaining
+  budget at the minimum ratio of 2 instead of 256 KiB, computed at open. It may
+  read up to twice what fits; the builder trims the rest. `maxReadRecords` and
   `maxSharedCandidates` stay as count caps.
+- **Latest results kept whole.** Today only the latest web or MCP exchange is
+  required and every other tool result over 2 KiB is cut
+  (`session.ts:55-56`, `inference.ts:73-90`). This becomes a flag on the tool
+  definition, `keepLatestWhole`. Web and MCP tools set it, and the
+  [shell spec](../../shell-execution/0001-DESIGN/SPEC.md#long-output) sets it for
+  `shell` and `read_tool_result`.
 - This changes `InferenceStorageReads` and the storage conformance suite.
 
 ### 5. Input that doesn't fit
@@ -106,9 +137,15 @@ Taking pending inputs at a boundary is specific to this harness and stays.
 - Optional history is trimmed first, under the existing rules.
 - If the required material alone exceeds the budget, the turn fails with
   `context_limit` before any provider request. When one taken input is larger
-  than the budget left after the fixed overhead, the detail carries
-  `limit: "input"` and that input's estimated tokens, so clients can say *this
-  message* is too large for this model. Otherwise `limit` is `"required"`.
+  than the budget left after the fixed overhead, the detail is
+  `{ limit: "input", itemId, estimatedTokens, budget }`, so clients can say *this
+  message* is too large for this model. Otherwise the existing variants apply.
+- `ContextLimitFailure` keeps `required_storage` (count caps, policy read),
+  `input_tokens`, `request_bytes` (`maxRequestBytes` is unchanged) and
+  `provider_context`, and adds `input` (`contracts/context.ts:68-88`). The parser
+  accepts both the old and the new estimator ID.
+- The legacy path (no profile) emits the same details, which it doesn't today
+  (`session.ts:36, 66`).
 - The input is consumed by the failed turn, as with any `context_limit` today.
 
 ### 6. Token estimate
@@ -132,8 +169,10 @@ Taking pending inputs at a boundary is specific to this harness and stays.
 - An explicit upstream context rejection still ends that model call, as 0037
   says. The call produced no output and ran no tools.
 - The turn then makes **one new model call**: the ratio for this model drops to
-  `min(current, rejected request bytes / context tokens)`, clamped to 2, and the
-  request is rebuilt with its own call ID, capture and deadline. This amends 0037
+  `min(current, rejected request bytes / context tokens)`, clamped to 2, where
+  context tokens is the profile's `contextTokens` or the legacy 16,384. The
+  request is rebuilt with its own call ID, capture and deadline. The follow-up is
+  orchestrated in the infer closure (`src/index.ts:244-283`), not the kernel. This amends 0037
   ("terminal for the call") to allow one follow-up call per turn.
 - If the rebuilt request is not smaller than the rejected one, no call is sent
   and the turn fails with `context_limit` and `limit: "provider_context"`. A second
@@ -157,11 +196,16 @@ One new decision record, "Input admission and request sizing", covers:
 - `SendResult` `input_too_large`, the kernel whitelist (`channels.ts:221`), the wire
   mapping (`server.ts:563`) and external notices; encoded measurement in
   `acceptItem` (amends 0026);
-- the take allowance passed per session to storage and the routine paths;
-- required rows always read and `maxReadBytes` derived (`InferenceStorageReads`,
+- the mixed-part text limit (amends 0033);
+- the take allowance as a storage open option, used by the routine paths and the
+  kernel;
+- taken inputs always read and `maxReadBytes` derived (`InferenceStorageReads`,
   storage conformance);
-- `ContextLimitFailure` `limit: "input" | "required" | "provider_context"` and its
-  parser;
+- `keepLatestWhole` on tool definitions;
+- `channel/reconcile` omitted items;
+- `ContextLimitFailure` `input` and its parser;
+- the scripted scenario record for a provider context rejection
+  (`contracts/scenario.ts`);
 - the new estimator ID and ratio;
 - the live-queue rule (amends 0019);
 - the follow-up call after a context rejection (amends 0037);
@@ -193,15 +237,17 @@ older harness open unchanged.
    is stored, an identical retry of an accepted input returns its receipt, and the
    connection stays healthy.
 3. **Frames.** Sixteen near-limit inputs, some with attachment parts, are taken
-   and travel through events, history pages, `readTracked` and load over real
-   acp-client stdio. Two full-size events in a row don't fail the connection.
+   and travel through events, history pages, reconcile (with omitted items) and
+   load over real acp-client stdio. Two full-size events in a row don't fail the
+   connection. A 200 KiB log with an image attached is accepted.
 4. **Take.** Inputs whose total exceeds the allowance are taken across
-   boundaries, each exactly once and in order. Routine wakes use the same
-   allowance.
+   boundaries, each exactly once and in order. Routine wakes and recovery use the
+   same allowance. After calibration drops the ratio to 2, a full take still fits.
 5. **Too large for the model.** Without a profile, a 100 KiB input fails with
    `context_limit` and `limit: "input"`, and no provider request is sent.
 6. **History.** On a 1M profile, history beyond 256 KiB is read and sent.
-   Required rows larger than the old limits are read.
+   Taken inputs larger than the old limits are read. A long tool-heavy turn is
+   trimmed, not failed. The latest result of a `keepLatestWhole` tool is not cut.
 7. **Estimate.** The 0002 fixture estimates about a quarter of today's tokens.
    Golden contexts are updated. A reported `inputTokens` changes the next
    estimate for that model only, within 2–6; an image call changes nothing.
