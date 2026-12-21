@@ -334,3 +334,34 @@ stderr, events retained by the driver and temporary files found no key.
 build. Registered the post-release operator script as art-f4360a4222030c14
 (native-shell-hub-acceptance.md) under cod2-d. No deployment or reconfiguration.
 The coordinator owns README, BUSINESS_RULES and WORK updates.
+
+## 2026-12-21 15:49 (UTC-3) · cod2 · SQLite startup follow-up
+
+Separate storage change on 52628055. The new draft database installs SCHEMA
+and the read indexes in one transaction. Kept synchronous=FULL, foreign keys,
+the existing metadata transaction, atomic publication and test deadlines.
+Existing files use the same open path as before.
+
+Compared the original and batched implementations with the unmodified stdio
+helper (2,000 ms RPC deadline). Timed only session/create after initialize.
+Each of 12 pairs used two fresh processes and separate temporary homes with
+the same scripted echo fixture. Alternated which build ran first. The
+baseline was d226eb24, code-identical to 52628055 apart from documentation.
+
+| Binding | Samples per build | Before median ms (range) | After median ms (range) |
+| --- | ---: | ---: | ---: |
+| No cwd | 6 | 649 (486–1,214) | 288 (92–668) |
+| Bound cwd | 6 | 638.5 (546–743) | 234 (125–384) |
+
+All 24 calls succeeded. This small sample measures local startup and does
+not guarantee a deadline under load.
+
+The regression compares ordered sqlite_schema rows after create and reopen.
+A separate compatibility check compared pre-change create, post-change create
+and post-change reopen of an old database. All 41 unbound and 42 bound rows
+matched, including SQL definitions.
+
+Both typechecks and diff checks passed. Harness
+`bun test --timeout 30000 ./test/{storage-sqlite,workspace-storage,workspace-protocol,config-policy,session-file,attachment-tables,web-usage-storage,boundaries,protocol,suspension,shell-protocol}.test.ts`
+passed 130 tests. The three previously timed-out root native checkpoint
+cases passed together with unchanged deadlines.

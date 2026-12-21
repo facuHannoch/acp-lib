@@ -540,8 +540,12 @@ function publish(path: string, meta: Meta, fill?: (tables: Tables) => void): voi
     const db = new Database(draft, { readwrite: true, create: true });
     try {
       db.exec("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON");
-      db.exec(SCHEMA);
-      installReadIndexes(db);
+      // Commit the draft schema once. Under synchronous=FULL each
+      // standalone DDL statement would otherwise require its own sync.
+      db.transaction(() => {
+        db.exec(SCHEMA);
+        installReadIndexes(db);
+      })();
       const tables = sqliteTables(db);
       try { tables.transaction(() => { tables.setMeta(meta); installContextPolicyIndex(db); refreshModelCalls(db); fill?.(tables); refreshReplyIds(db); refreshRetrieval(db, tables.entries); }); }
       finally { tables.dispose(); }

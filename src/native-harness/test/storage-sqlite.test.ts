@@ -17,6 +17,22 @@ const identity = { sessionId: "s1", compatibilityKey: "k1" };
 
 storageConformance("sqlite", () => createSqliteStorageAdapter(fresh()));
 
+test("fresh creation and reopen install identical SQLite schemas", () => {
+  const path = fresh(), adapter = createSqliteStorageAdapter(path);
+  function schemaAfter(mode: "create" | "open") {
+    const opened = adapter.open({ mode, identity });
+    if (!opened.ok) throw new Error(opened.error.message);
+    expect(opened.value.close().ok).toBe(true);
+    const db = new Database(path, { readonly: true });
+    try {
+      return db.query("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name").all();
+    } finally { db.close(); }
+  }
+  const created = schemaAfter("create");
+  expect(created).toContainEqual(expect.objectContaining({ type: "index", name: "entries_conversation" }));
+  expect(schemaAfter("open")).toEqual(created);
+});
+
 async function owner(path: string, mode = "running") {
   const child = Bun.spawn(["bun", new URL("./fixtures/storage-owner.ts", import.meta.url).pathname, path, mode], { stdout: "pipe", stderr: "inherit" });
   const reader = child.stdout.getReader();
