@@ -51,6 +51,7 @@ export function sessionStatus(view: Pick<StorageSnapshot, "revision" | "session"
  * (promises and abort controllers) that storage cannot hold. */
 export function createChannelScheduler(
   storage: SessionStorage, execute: TurnExecutor, emit: EventSink = () => {}, emitSession: SessionEventSink = () => {}, limits?: ContextLimits, imageInput = false,
+  resources?: import("../contracts/execution.ts").ResourceLifecycle,
 ): ChannelScheduler {
   const live = new Map<string, { turnId: number; abort: AbortController; suspension: AbortController }>();
   // Channels that may have pending input. Only an optimization and an idle
@@ -58,6 +59,7 @@ export function createChannelScheduler(
   const waiting = new Set<string>();
   let started = false, stopped = false;
   let lifecycle: SessionLifecycle = "running";
+  let resourcesPending = false;
   let suspension: { promise: Promise<LifecycleResult>; settle(result: LifecycleResult): void } | undefined;
   // Individual channel suspensions begun by this process and not yet committed
   // as `suspended`. Storage holds the truth; this holds the waiting callers.
@@ -198,7 +200,7 @@ export function createChannelScheduler(
   }
 
   function settleSuspension() {
-    if (!suspension || lifecycle !== "suspending" || live.size) return;
+    if (!suspension || lifecycle !== "suspending" || live.size || resourcesPending) return;
     const done = storage.completeSuspend();
     if (done.ok) { lifecycle = "suspended"; emitSession({ type: "lifecycle", lifecycle, revision: done.revision }); }
     suspension.settle(done.ok ? { ok: true, status: status() } : { ok: false, error: done.error });
@@ -263,7 +265,7 @@ export function createChannelScheduler(
       const waiter = channelSuspensions.get(channelId);
       if (waiter) return waiter.promise;
       const before = lifecycleOf(channelId);
-      const begun = storage.beginChannelSuspend(channelId);
+      const begun = storage.beginChannelSuspend(channelId, !!resources);
       if (!begun.ok) return Promise.resolve(failedWith(begun.error));
       if (begun.value.lifecycle === "suspended") {
         if (before !== "suspended") emitState(channelId, begun.revision);
@@ -272,6 +274,14 @@ export function createChannelScheduler(
       let settle!: (result: ControlResult<ChannelStatus>) => void;
       const promise = new Promise<ControlResult<ChannelStatus>>(resolve => { settle = resolve; });
       channelSuspensions.set(channelId, { promise, settle });
+      // The resource owner fences launches synchronously, including calls
+      // still preparing arguments. An unconfirmed cleanup keeps the hold.
+      if (resources) void resources.suspend(channelId).then(state => {
+        if (state !== "confirmed" || stopped || !channelSuspensions.has(channelId)) return;
+        const released = storage.releaseChannelSuspend(channelId);
+        if (released.ok) settleChannel(channelId, released.revision);
+        else { channelSuspensions.delete(channelId); settle(failedWith(released.error)); }
+      }, () => { /* Keep suspending until replacement if cleanup is uncertain. */ });
       // Install the waiter before aborting: a synchronous cancellation observer
       // may call stop and must be able to settle this very suspension.
       if (before === "open") live.get(channelId)?.suspension.abort();
@@ -285,6 +295,7 @@ export function createChannelScheduler(
       if (stopped) return stoppedResult;
       const resumed = storage.resumeChannel(channelId);
       if (!resumed.ok) return failedWith(resumed.error);
+      resources?.resume(channelId);
       // An explicit resume runs its checkpoint independently of session.start.
       if (before !== "open") emitState(channelId, resumed.revision);
       for (const reminder of resumed.value.unblockedReminders ?? [])
@@ -301,6 +312,7 @@ export function createChannelScheduler(
     delete: channelId => {
       const before = lifecycleOf(channelId);
       return control(() => storage.deleteChannel(channelId), (channel, revision) => {
+        void resources?.deleteChannel(channelId);
         waiting.delete(channelId);
         if (before !== "retired") emitState(channelId, revision);
         for (const id of channel.cancelledReminderIds ?? [])
@@ -365,6 +377,14 @@ export function createChannelScheduler(
       let settle!: (result: LifecycleResult) => void;
       const promise = new Promise<LifecycleResult>(resolve => { settle = resolve; });
       suspension = { promise, settle };
+      if (resources) {
+        resourcesPending = true;
+        void resources.suspend().then(state => {
+          if (state !== "confirmed" || stopped) return;
+          resourcesPending = false;
+          settleSuspension();
+        }, () => { /* A failed cleanup must not acknowledge suspension. */ });
+      }
       // Observers can synchronously stop the session while an approval closes.
       // Make the waiter visible before notifying any of them.
       for (const handle of live.values()) handle.suspension.abort();
@@ -383,6 +403,7 @@ export function createChannelScheduler(
       started = true;
       for (const reminder of resumed.value.unblockedReminders ?? [])
         emit({ channel: reminder.channel, revision: resumed.revision, event: { type: "reminder_changed", reminder } });
+      resources?.resume();
       // Storage returned only turns of channels that are not individually
       // suspended; those channels keep their checkpoint and backlog.
       rescan();
