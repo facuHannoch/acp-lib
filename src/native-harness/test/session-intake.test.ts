@@ -1,4 +1,5 @@
 import { readToolResultDefinition } from "../src/capabilities/tools/runtime/catalog.ts";
+import { createMemoryStorageAdapter } from "../src/state/storage/memory.ts";
 import { expect, test } from "bun:test";
 import { createSession, sessionOpenLimits } from "../src/index.ts";
 import { bindModelAttempt } from "../src/capabilities/model/attempt.ts";
@@ -145,4 +146,31 @@ test("flagged latest tool results remain whole while a long active turn trims ol
       expect(request.at(-1)).toMatchObject({ role: "tool", callId: String(index + 1), content: result });
     expect(requests.at(-1)!.filter(m => m.role === "tool").length).toBeLessThan(8);
   } finally { session.stop("done"); }
+});
+
+test("supplied storage without openLimits keeps legacy intake when derived history is zero", async () => {
+  const settings = { ...config(), limits: { unattendedTurns: 1 } };
+  const opened = createMemoryStorageAdapter().open({ mode: "create", identity: { sessionId: "custom", compatibilityKey: "k" }, config: settings });
+  if (!opened.ok) throw new Error(opened.error.message);
+  const storage = opened.value;
+  const tools = [tool("large", 30_000)];
+  const batches: ContextCapture[] = [];
+  const session = createSession({ systemPrompt: "test", storage, staticTools: tools, captureContext: c => batches.push(c),
+    configureTurn: () => ({ tools, model: async () => answer, executeTool: async () => "unused" }) });
+  try {
+    expect(session.channels.create({ channelId: "a" }).ok).toBe(true);
+    session.start();
+    const notice = (itemId: string) => session.agent.notifyExternal({ channelId: "a", itemId, text: "notice", policyNames: ["open"] });
+    const spent = turnsEnd(session);
+    expect(notice("first").accepted).toBe(true);
+    await spent.done;
+    const next = turnsEnd(session);
+    expect(notice("queued").accepted).toBe(true);
+    expect(session.agent.send({ ...input, itemId: "reset", text: "participant" }).accepted).toBe(true);
+    expect(storage.readReadyChannels()).toMatchObject({ ok: true, value: { channels: ["a"] } });
+    expect(session.agent.idle()).toBe(false);
+    await next.done;
+    expect(batches[1]!.context.takenItemIds).toEqual(["queued", "reset"]);
+    expect(batches[1]!.context.messages[1]!.content).not.toContain("done");
+  } finally { session.stop("done"); storage.close(); }
 });

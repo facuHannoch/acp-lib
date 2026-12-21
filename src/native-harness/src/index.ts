@@ -1,3 +1,4 @@
+import { LEGACY_INTAKE_LIMITS } from "./contracts/input-limits.ts";
 import { isCompatibleModel, type ManagedConfig } from "./contracts/config-permissions.ts";
 import { isWebTool } from "./capabilities/tools/web/definitions.ts";
 import { guardedReminderDefinitions, executeReminderTool, isReminderTool, reminderAction, reminderDefinitions } from "./capabilities/tools/reminders/index.ts";
@@ -47,7 +48,9 @@ type SessionOptions = Omit<PersistentSessionOptions, "storage"> & {
   storage?: SessionStorage;
   /** Additional definitions known before recovery. Never invoke configureTurn to discover them. */
   staticTools?: readonly ToolDefinition[];
-  /** Limits already computed by the entry point for the supplied storage open. */
+  /** Pass the limits used to open supplied storage. Without them, recovery
+   * and routine checks use legacy intake, so the kernel must do the same.
+   * History and policy bounds are still sized from the active model. */
   openLimits?: ContextLimits;
 };
 
@@ -125,7 +128,8 @@ export function createSession(options: SessionOptions): PersistentSession {
   if (!identity.ok) throw new Error(identity.error.message);
   const modelConfig = owner.value?.model;
   const contextBudget = modelConfig?.contextBudget;
-  const sessionLimits = openLimits ? { ...openLimits } : sessionOpenLimits({ ...options, config: owner.value }, web);
+  const sessionLimits = openLimits ? { ...openLimits }
+    : { ...sessionOpenLimits({ ...options, config: owner.value }, web), ...LEGACY_INTAKE_LIMITS };
   const sizing = sessionRequestSizing(...sizingArguments(modelConfig), id => {
     const attachment = store.readManagedAttachment?.(id);
     return attachment?.ok ? attachment.value?.metadata : undefined;
