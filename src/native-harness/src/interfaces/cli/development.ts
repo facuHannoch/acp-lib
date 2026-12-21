@@ -12,7 +12,7 @@ import type { Model } from "../../contracts/loop.ts";
 import type { PersistentSession, TurnServices } from "../../contracts/session.ts";
 import { openRouter } from "../../capabilities/model/openrouter.ts";
 import { loadScenario, scriptedCompatibilityKey } from "../../capabilities/model/scenario-file.ts";
-import { scenarioAttempt } from "../../capabilities/model/scenario-attempt.ts";
+import { scenarioAttempt, scenarioRequestCapture } from "../../capabilities/model/scenario-attempt.ts";
 import { bindModelAttempt } from "../../capabilities/model/attempt.ts";
 import { managedCompatibleAttempt, openRouterAttempt } from "../../capabilities/model/openrouter-stream.ts";
 import { currentTimeDefinition, executeCurrentTime } from "../../capabilities/tools/builtin/current-time.ts";
@@ -159,7 +159,7 @@ export async function openDevelopment(options: DevelopmentOptions) {
             const next = scenarioAttempt(script, turn.channelId, step!);
             return async function* (request, signal) {
               if (captureScript)
-                inspection.request(turn.channelId, JSON.stringify(request), turn.turnId);
+                inspection.request(turn.channelId, JSON.stringify(scenarioRequestCapture(request)), turn.turnId);
               for await (const event of next(request, signal)) { if (event.type === "response") inspection.response(turn.channelId, event.response); yield event; }
             };
           } });

@@ -23,7 +23,7 @@ import { createSession } from "./index.ts";
 import type { SessionStorage, SessionStorageAdapter } from "./contracts/storage.ts";
 import type { ExecuteTool, Model } from "./contracts/loop.ts";
 import { loadScenario, scriptedCompatibilityKey } from "./capabilities/model/scenario-file.ts";
-import { scenarioAttempt } from "./capabilities/model/scenario-attempt.ts";
+import { scenarioAttempt, scenarioRequestCapture } from "./capabilities/model/scenario-attempt.ts";
 import type { ModelAttempt, ModelRequest } from "./contracts/model-execution.ts";
 import type { LoadedScenario } from "./contracts/scenario.ts";
 export type { LoadedScenario, ScenarioHeader, ScenarioModelRecord, ScenarioRecord, ScenarioSend } from "./contracts/scenario.ts";
@@ -231,7 +231,7 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
       function observeAttempt(attempt: ModelAttempt, channel: string, turnId: number, scripted = false): ModelAttempt {
         if (!inspection || !inspector?.active()) return attempt;
         return async function* (request, signal) {
-          if (scripted && !request.privateApprovalContext) inspection.request(channel, JSON.stringify(request), turnId);
+          if (scripted && !request.privateApprovalContext) inspection.request(channel, JSON.stringify(scenarioRequestCapture(request)), turnId);
           for await (const event of attempt(request, signal)) {
             if (event.type === "response" && !request.privateApprovalContext && inspector.active()) inspection.response(channel, event.response);
             yield event;
@@ -297,7 +297,7 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
             if (options.attempts) appendFileSync(options.attempts, `${JSON.stringify({ channel: turn.channelId, turnId: turn.turnId, step, ordinal, itemIds: request.takenItemIds })}\n`);
             if (options.captureRequests && !request.privateApprovalContext) {
               const requests = models.get(turn.channelId) ?? [];
-              requests.push(structuredClone(request));
+              requests.push(structuredClone(scenarioRequestCapture(request)));
               models.set(turn.channelId, requests);
             }
             if (options.requests && !request.privateApprovalContext) appendFileSync(options.requests, `${JSON.stringify({ channel: turn.channelId, turnId: turn.turnId, revision: revisions.get(turn.channelId), messages: request.messages, tools: request.tools.map(tool => tool.name) })}\n`);

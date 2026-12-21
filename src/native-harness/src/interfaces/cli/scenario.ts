@@ -1,5 +1,5 @@
 import { loadScenario } from "../../capabilities/model/scenario-file.ts";
-import { scenarioAttempt } from "../../capabilities/model/scenario-attempt.ts";
+import { scenarioAttempt, scenarioRequestCapture } from "../../capabilities/model/scenario-attempt.ts";
 import { bindModelAttempt } from "../../capabilities/model/attempt.ts";
 import type { ModelRequest } from "../../contracts/model-execution.ts";
 import { echoDefinition, executeEcho } from "../../capabilities/tools/testing/echo.ts";
@@ -16,7 +16,7 @@ async function main() {
   const model = bindModelAttempt(async () => { throw new Error("Scripted model requires a reserved attempt"); }, {
     scripted: true, create: step => scenarioAttempt(scenario, "test", step!, request => {
       position = step! + 1;
-      if (process.env.HARNESS_CAPTURE_SCRIPT_REQUESTS === "1") requests.push(structuredClone(request));
+      if (process.env.HARNESS_CAPTURE_SCRIPT_REQUESTS === "1") requests.push(structuredClone(scenarioRequestCapture(request)));
     }),
   });
   const session = createSession({ timelineTools, systemPrompt: "You are a test assistant.", configureTurn: () => ({

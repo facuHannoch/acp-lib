@@ -15,7 +15,7 @@ import type { SessionStorage } from "./contracts/storage.ts";
 import { createMemoryStorageAdapter } from "./state/storage/memory.ts";
 import type { ReadWorkerApprovals } from "./contracts/worker-approvals.ts";
 import { CONTEXT_LIMITS, createSessionContext } from "./capabilities/context/session.ts";
-import { chatRequestSizer } from "./capabilities/model/chat-request.ts";
+import { sessionRequestSizing } from "./capabilities/model/chat-request.ts";
 import type { ContextLimitFailure } from "./contracts/context.ts";
 import { createChannelScheduler } from "./kernel/channels.ts";
 import { runTurn } from "./kernel/loop.ts";
@@ -74,14 +74,17 @@ export function createSession(options: Omit<PersistentSessionOptions, "storage">
   const identity = store.readSession();
   if (!identity.ok) throw new Error(identity.error.message);
   const modelConfig = owner.value?.model;
-  const contextBudget = modelConfig?.protocol !== "scripted" ? modelConfig?.contextBudget : undefined;
-  const sizeRequest = modelConfig && modelConfig.protocol !== "scripted" && contextBudget
-    ? chatRequestSizer(modelConfig.model, isCompatibleModel(modelConfig), contextBudget, id => {
-      const attachment = store.readManagedAttachment?.(id);
-      return attachment?.ok ? attachment.value?.metadata : undefined;
-    }) : undefined;
+  const contextBudget = modelConfig?.contextBudget;
+  const modelId = modelConfig && modelConfig.protocol !== "scripted" ? modelConfig.model : "scripted-fixture";
+  const sizing = sessionRequestSizing(modelId, isCompatibleModel(modelConfig), contextBudget ?? {
+    contextWindowTokens: CONTEXT_LIMITS.contextTokens, outputReserveTokens: CONTEXT_LIMITS.outputReserveTokens,
+    estimationMarginTokens: CONTEXT_LIMITS.estimationMarginTokens,
+  }, id => {
+    const attachment = store.readManagedAttachment?.(id);
+    return attachment?.ok ? attachment.value?.metadata : undefined;
+  });
   let workerApprovals: { answerTool: string; read: ReadWorkerApprovals } | undefined;
-  const context = createSessionContext(store, identity.value.sessionId, options.systemPrompt, CONTEXT_LIMITS, options.captureContext, sizeRequest);
+  const context = createSessionContext(store, identity.value.sessionId, options.systemPrompt, CONTEXT_LIMITS, options.captureContext, sizing.sizeRequest);
   const limitError = (detail?: ContextLimitFailure) => Object.assign(new Error("Required inference material exceeds the context budget"),
     { outcome: detail ? `context_limit:${JSON.stringify(detail)}` : "context_limit" });
   const position = (channel: string, seq: string) => messagePosition(identity.value.sessionId, channel, Number(seq));
@@ -244,13 +247,14 @@ export function createSession(options: Omit<PersistentSessionOptions, "storage">
     }, async signal => {
       const built = await context.build(turn, offer, signal, workerApprovals);
       signal?.throwIfAborted();
-      if (!built.ok) throw limitError(built.detail);
+      if (!built.ok) throw limitError(contextBudget ? built.detail : undefined);
       const { tools, fixedToolCount, messages, takenItemIds, privateApprovalContext, representedItemIds: itemIds } = built.value;
       phase(turn.turnId, "model");
       const binding = getModelAttempt(services.model);
       let draftId: string | undefined;
       try {
       const result = await runModelCall({ turnId: String(turn.turnId), itemIds, request: { messages, tools, takenItemIds,
+        ...("bytesPerToken" in built.budget ? { bytesPerToken: built.budget.bytesPerToken } : {}),
         ...(privateApprovalContext ? { privateApprovalContext } : {}),
         ...(contextBudget ? { contextBudget } : {}), ...(fixedToolCount === undefined ? {} : { fixedToolCount }) },
         started: callId => {
@@ -265,6 +269,7 @@ export function createSession(options: Omit<PersistentSessionOptions, "storage">
         receipt: (milestone, items, revision) => emit({ channel: turn.channelId, revision,
           event: { type: "items_receipt", turnId: String(turn.turnId), items, milestone } }),
       });
+      sizing.calibrate(messages, built.budget.requestBytes, result.inputTokens);
       recorded = { seq: result.entry.seq, revision: result.revision }; changes.publish();
       if (result.response.content) emit({ channel: turn.channelId, revision: result.revision,
         event: { type: "message_completed", turnId: String(turn.turnId), messageId: result.messageId, position: position(turn.channelId, String(result.entry.seq)),

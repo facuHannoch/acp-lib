@@ -155,6 +155,8 @@ test("opted-in Channels diagnostics annotate the actual scripted request with it
     const request = development.inspection.channel("channel2").requests[0]!;
     expect(request.context!.revision).toBeLessThan(snapshot.session!.revision);
     expect(request.context!.estimatedInputBytes).toBeGreaterThan(0);
+    expect(request.context!.budget).toMatchObject({ bytesPerToken: 4, inputBudgetTokens: 13_312 });
+    expect(request.body).not.toHaveProperty("bytesPerToken");
     expect(request.context!.records).toMatchObject({ included: expect.any(Array), trimmed: [] });
     const modelCall = development.inspection.modelCalls("channel2").modelCalls[0]!;
     expect(request.context!.modelCallId).toBe(modelCall.callId);

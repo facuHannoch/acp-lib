@@ -29,7 +29,7 @@ async function scenario(assistantBytes: number) {
 }
 
 test("near budget next provider request retains complete web and sibling tool results before history", async () => {
-  const { session, requests, failure } = await scenario(4000);
+  const { session, requests, failure } = await scenario(44_000);
   try {
     expect(failure).toBeUndefined(); expect(requests).toHaveLength(2);
     const next = requests[1]!;
@@ -45,7 +45,7 @@ test("near budget next provider request retains complete web and sibling tool re
 });
 
 test("oversized required web exchange fails before the next provider request", async () => {
-  const { session, requests, failure } = await scenario(13000);
+  const { session, requests, failure } = await scenario(54_000);
   try {
     expect(failure).toBeDefined(); expect(requests).toHaveLength(1);
     expect(session.snapshot().turns.find(turn => turn.channelId === "active")?.state).toMatchObject({ status: "failed", reason: "context_limit" });

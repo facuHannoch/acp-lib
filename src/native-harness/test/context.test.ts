@@ -123,7 +123,7 @@ test("admission rejects oversized UTF-8 without records and the take leaves a bo
 test("context limit ends the turn before reserving an attempt or marking input seen", async () => {
   let calls = 0;
   const session = createSession({ systemPrompt: "system", configureTurn: () => ({
-    tools: [{ name: "large", description: "d".repeat(14000), parameters: {} }],
+    tools: [{ name: "large", description: "d".repeat(56_000), parameters: {} }],
     executeTool: async () => "unused",
     model: async () => { calls++; return { role: "assistant", content: "answer", calls: [] }; },
   }) });

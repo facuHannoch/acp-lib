@@ -227,6 +227,7 @@
         if (request.context) {
           const { revision, estimatedInputBytes, budget, omitted, records, offeredTools, modelCallId } = request.context;
           const inputSize = budget ? budget.estimatedInputTokens + ' estimated input tokens · ' + budget.requestBytes + ' request bytes'
+            + (budget.bytesPerToken ? ' · ' + budget.bytesPerToken.toFixed(2) + ' bytes/token' : '')
             : estimatedInputBytes + ' estimated input bytes';
           iteration.append(node('p', 'Timeline revision ' + revision + ' · ' + inputSize
             + ' · Trimmed records ' + omitted.active + ' active, ' + omitted.local + ' local, ' + omitted.shared + ' shared', 'muted'));

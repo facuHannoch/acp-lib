@@ -1,6 +1,11 @@
 import type { ModelAttempt, ModelRequest } from "../../contracts/model-execution.ts";
 import type { LoadedScenario } from "../../contracts/scenario.ts";
 
+/** The inspector shows the ratio in sizing diagnostics only. */
+export function scenarioRequestCapture({ bytesPerToken, ...request }: ModelRequest) {
+  return request;
+}
+
 export function scenarioAttempt(scenario: LoadedScenario, channel: string, step: number, observe?: (request: ModelRequest) => void): ModelAttempt {
   const record = (scenario.channelModels.get(channel) ?? scenario.defaultModels)[step];
   return async function* (request, signal) {

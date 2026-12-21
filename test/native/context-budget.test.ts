@@ -41,14 +41,17 @@ test("managed context sizing carries the Hub catalog through ACP-client and nati
   }
   try {
     expect(Buffer.byteLength(JSON.stringify(offered))).toBeGreaterThan(13_312);
-    await expect(run()).rejects.toThrow("context_limit");
-    expect(requests).toHaveLength(0);
+    // Four bytes per token now lets the legacy window fit this catalog.
+    expect((await run()).text).toBe("ready");
+    expect(requests.shift()!.tools.map(tool => tool.function.name)).toContain(offered[1]!.name);
     await expect(run({ contextWindowTokens: 128_000, maxRequestBytes: 16_000 })).rejects.toMatchObject({
       cause: { contextFailure: { limit: "request_bytes", budget: { maxRequestBytes: 16_000 } } },
     });
-    await expect(run({ contextWindowTokens: 20_000, outputReserveTokens: 8_000 })).rejects.toMatchObject({
-      cause: { contextFailure: { limit: "input_tokens", budget: { inputBudgetTokens: 10_976 } } },
-    });
+    const rejected = await run({ contextWindowTokens: 12_000, outputReserveTokens: 8_000 }).catch(error => error);
+    expect(rejected).toMatchObject({ cause: { contextFailure: { limit: "input_tokens",
+      budget: { inputBudgetTokens: 2_976, bytesPerToken: 4, estimator: "chat-completions-utf8-v2" } } } });
+    const { requestBytes, estimatedInputTokens } = rejected.cause.contextFailure.budget;
+    expect(estimatedInputTokens).toBe(Math.ceil(requestBytes / 4));
     expect(requests).toHaveLength(0);
     expect((await run({ contextWindowTokens: 128_000, outputReserveTokens: 4096 })).text).toBe("ready");
     expect(requests[0]?.max_completion_tokens).toBeUndefined();

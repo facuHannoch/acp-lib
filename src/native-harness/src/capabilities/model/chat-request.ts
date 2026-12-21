@@ -68,3 +68,18 @@ export function chatRequestSizer(model: string, compatible: boolean, profile: Mo
   };
 }
 
+
+/** A session owner binds one model for the open. Channels share calibration,
+ * but each prepared sizer closes over its own ratio, including across awaits. */
+export function sessionRequestSizing(model: string, compatible: boolean, profile: ModelContextBudget, metadata: AttachmentLookup) {
+  let ratio = BYTES_PER_TOKEN;
+  const sizeRequest: ContextRequestSizer = tools => chatRequestSizer(model, compatible, profile, metadata, ratio)(tools);
+  return {
+    sizeRequest,
+    calibrate(messages: readonly Message[], requestBytes: number, inputTokens?: number) {
+      if (!inputTokens || messages.some(message => message.role === "user" && message.parts?.some(part =>
+        part.type === "attachment" && metadata(part.id)?.mediaType.startsWith("image/")))) return;
+      ratio = Math.max(MIN_BYTES_PER_TOKEN, Math.min(MAX_BYTES_PER_TOKEN, requestBytes / inputTokens));
+    },
+  };
+}

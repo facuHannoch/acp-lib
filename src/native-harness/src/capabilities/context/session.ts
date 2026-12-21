@@ -1,6 +1,6 @@
 import { SESSION_INTAKE_LIMITS } from "../../util/intake.ts";
 import { isTimelineTool } from "../../util/timeline-tool-names.ts";
-import type { ContextLimits, InferenceContext, InferenceStorageReads, ContextBuildResult, ContextCapture, ContextTurnOutcome, ContextRequestSizer, ContextLimitFailure } from "../../contracts/context.ts";
+import type { ContextLimits, InferenceContext, InferenceStorageReads, ContextBuildResult, ContextBudgetMeasurement, ContextCapture, ContextTurnOutcome, ContextRequestSizer, ContextLimitFailure } from "../../contracts/context.ts";
 import { exceededContextBudget } from "../../util/context-budget.ts";
 import { SESSION_INPUT_MAX_BYTES } from "../../contracts/input-limits.ts";
 import { MAX_WORKER_APPROVAL_BYTES, MAX_WORKER_APPROVALS, type ReadWorkerApprovals, type WorkerApprovalView } from "../../contracts/worker-approvals.ts";
@@ -21,25 +21,25 @@ type Offer = { tools: ToolDefinition[]; fixedToolCount?: number };
 /** One builder per session. Each inference independently captures a committed
  * read and a tool offer. The runner reuses the resulting request on retry. */
 export function createSessionContext(storage: InferenceStorageReads, sessionId: string, systemPrompt: string,
-  limits = CONTEXT_LIMITS, capture?: (value: ContextCapture) => void, sizeRequest?: ContextRequestSizer) {
+  limits: ContextLimits, capture: ((value: ContextCapture) => void) | undefined, sizeRequest: ContextRequestSizer) {
   const budget = limits.contextTokens - limits.outputReserveTokens - limits.estimationMarginTokens;
   if (budget <= 0 || limits.maxInputBytes > limits.maxTakenTextBytes || limits.maxTakenItems < 1)
     throw new Error("Invalid context budget");
   const instructions = composeSystemPrompt(systemPrompt);
   return {
     async build(turn: { channelId: string; turnId: number }, offerTools: (policies: readonly string[]) => Offer,
-      signal?: AbortSignal, approvals?: { answerTool: string; read: ReadWorkerApprovals }): Promise<ContextBuildResult> {
+      signal?: AbortSignal, approvals?: { answerTool: string; read: ReadWorkerApprovals }): Promise<Exclude<ContextBuildResult, { ok: true }> | { ok: true; value: InferenceContext; budget: ContextBudgetMeasurement }> {
       const overflow = (detail?: ContextLimitFailure) => ({ ok: false, code: "context_limit",
         message: "Required inference material exceeds the context budget", ...(detail ? { detail } : {}) } as const);
       const read = storage.readInferenceContext({ ...turn, limits });
       if (!read.ok) throw new Error(read.error.message);
-      if ("code" in read.value) return overflow(sizeRequest ? { limit: "required_storage" } : undefined);
+      if ("code" in read.value) return overflow({ limit: "required_storage" });
       const { required, optionalTurn, localHistory, sharedHistory, unfinished, policyNames, takenItemIds } = read.value;
       const toolOffer = offerTools(policyNames);
       const active = [...required], local: TimelineEntry[] = [], shared: TimelineEntry[] = [];
       const groups: TimelineEntry[][] = [];
       const retrievalCalls = new Set<string>();
-      const requiredResults = new Set(sizeRequest ? required.flatMap(row => row.message.role === "tool" ? [row.message.callId] : []) : []);
+      const requiredResults = new Set(required.flatMap(row => row.message.role === "tool" ? [row.message.callId] : []));
       let exchange: TimelineEntry[] | undefined;
       for (const row of optionalTurn) {
         if (row.message.role === "assistant") {
@@ -56,22 +56,18 @@ export function createSessionContext(storage: InferenceStorageReads, sessionId: 
           ? { ...message, content: Buffer.from(message.content).subarray(0, 2048).toString("utf8") + "\n[Tool result shortened]" }
           : message);
       const render = () => approvalMessage ? [...timelineMessages(), approvalMessage] : timelineMessages();
-      const measure = sizeRequest?.(toolOffer.tools);
-      const legacyToolBytes = measure ? 0 : bytes(toolOffer.tools) + 22; // {"messages":…,"tools":…}
-      const requiredMessages = render();
-      const requiredBudget = measure?.(requiredMessages);
-      if (requiredBudget) {
-        const failure = exceededContextBudget(requiredBudget);
-        if (failure) return overflow(failure);
-      } else if (legacyToolBytes + bytes(requiredMessages) > budget) return overflow();
+      // The same wire-equivalent estimator serves explicit and legacy windows.
+      // Its ratio is pinned before any asynchronous approval lookup.
+      const measure = sizeRequest(toolOffer.tools);
+      const requiredBudget = measure(render());
+      const failure = exceededContextBudget(requiredBudget);
+      if (failure) return overflow(failure);
 
       // Use the tightest remaining resource when dividing optional history.
-      const ceiling = requiredBudget?.inputBudgetTokens ?? budget;
+      const ceiling = requiredBudget.inputBudgetTokens;
       const size = () => {
-        const messages = render();
-        const measured = measure?.(messages);
-        return measured ? Math.max(measured.estimatedInputTokens, Math.ceil(measured.requestBytes / measured.maxRequestBytes * ceiling))
-          : legacyToolBytes + bytes(messages);
+        const measured = measure(render());
+        return Math.max(measured.estimatedInputTokens, Math.ceil(measured.requestBytes / measured.maxRequestBytes * ceiling));
       };
       if (approvals && toolOffer.tools.some(tool => tool.name === approvals.answerTool) && !signal?.aborted) {
         const timeout = AbortSignal.timeout(500);
@@ -116,6 +112,7 @@ export function createSessionContext(storage: InferenceStorageReads, sessionId: 
       const value: InferenceContext = { sessionId, ...turn, timelineRevision: read.revision, messages: render(), ...toolOffer,
         ...(approvalMessage ? { privateApprovalContext: true } : {}),
         representedItemIds: active.sort(order).flatMap(row => row.itemId === undefined ? [] : [row.itemId]), takenItemIds };
+      const finalBudget = measure(value.messages);
       // Diagnostics must not be able to mutate or prevent the provider request.
       if (capture) {
         try {
@@ -123,17 +120,17 @@ export function createSessionContext(storage: InferenceStorageReads, sessionId: 
           const kept = new Set(included);
           const trimmed = [...optionalTurn, ...localHistory, ...sharedHistory].map(row => row.seq)
             .filter(seq => !kept.has(seq)).sort((a, b) => a - b);
-          const messages = timelineMessages();
+          const messages = approvalMessage ? timelineMessages() : value.messages;
           const { privateApprovalContext: _private, ...metadata } = value;
           capture(structuredClone({ context: { ...metadata, messages }, estimatedInputBytes: bytes({ messages, tools: value.tools }),
-            ...(measure ? { budget: measure(messages) } : {}),
+            budget: approvalMessage ? measure(messages) : finalBudget,
             records: { included, trimmed }, omitted: {
               active: optionalTurn.length + required.length - active.length,
               local: localHistory.length - local.length, shared: sharedHistory.length - shared.length,
             } }));
         } catch { /* best-effort observation */ }
       }
-      return { ok: true, value };
+      return { ok: true, value, budget: finalBudget };
     },
   };
 }
