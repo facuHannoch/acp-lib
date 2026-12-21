@@ -213,8 +213,10 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
    * stop first: a resume in it may already have handed a turn to an executor. */
   async function abandon(opened: OpenedSession, batch: boolean) {
     if (batch) { try { opened.session.stop("Open failed"); } catch { /* Storage may be the failure. */ } }
-    await opened.session.releaseResources?.("replacement");
-    try { await opened.inspector?.stop(); } finally {
+    try {
+      if (opened.session.releaseResources) await opened.session.releaseResources("replacement");
+      await opened.inspector?.stop();
+    } finally {
       try { await opened.stopMcp?.(); } finally { opened.close(); }
     }
   }
@@ -631,7 +633,10 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
       opened?.session.reminders?.releaseTimer();
       if (opened) {
         // Without optional resources, storage ownership is released synchronously.
-        try { if (opened.session.releaseResources) await opened.session.releaseResources("replacement"); if (opened.inspector) await opened.inspector.stop(); } finally {
+        try {
+          if (opened.session.releaseResources) await opened.session.releaseResources("replacement");
+          if (opened.inspector) await opened.inspector.stop();
+        } finally {
           try { if (opened.stopMcp) await opened.stopMcp(); } finally { opened.close(); }
         }
       }

@@ -205,7 +205,7 @@ export async function openDevelopment(options: DevelopmentOptions) {
       session, inspection, attachments, imageInput, storage: options.database ?? "memory",
       /** The session as local clients use it: acceptance also refreshes the inspector. */
       local: { agent: observed.agent, subscribe: session.subscribe },
-      async close() { await session.releaseResources?.("replacement"); if (mcp) await mcp.close(); session.reminders?.releaseTimer(); observed.stop(); results?.close(); attachments?.close(); const closed = storage.close(); if (tempMedia) rmSync(tempMedia, { recursive: true, force: true }); if (!closed.ok) throw new Error(`Cannot close session storage (${closed.error.code}): ${closed.error.message}`); },
+      async close() { if (session.releaseResources) await session.releaseResources("replacement"); if (mcp) await mcp.close(); session.reminders?.releaseTimer(); observed.stop(); results?.close(); attachments?.close(); const closed = storage.close(); if (tempMedia) rmSync(tempMedia, { recursive: true, force: true }); if (!closed.ok) throw new Error(`Cannot close session storage (${closed.error.code}): ${closed.error.message}`); },
     };
   } catch (error) {
     const rollback = [() => results?.close(), () => mcp?.close(), () => attachments?.close(), () => storage.close(),
