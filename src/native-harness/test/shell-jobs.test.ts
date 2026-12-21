@@ -41,6 +41,11 @@ function rig(sqlite = false, run?: ExecutionPort["run"]) {
             seen.push(last.content ?? "");
             if (last.role === "user" && last.content?.startsWith("Participant:")) {
               const text = last.content.split("\n\n").at(-1)!;
+              if (text === "park") {
+                inference.resolve(); await blocked.promise;
+                return { role: "assistant", content: null, calls: [{ id: "probe", name: "shell_job",
+                  arguments: JSON.stringify({ id: "unknown", action: "status" }) }] };
+              }
               if (text === "wait") { inference.resolve(); await blocked.promise; }
               else {
                 const { name, args } = JSON.parse(text);
@@ -218,4 +223,28 @@ test("shell_job cancel waits for the real Bash group and final output", async ()
   expect(cancelled).toMatchObject({ state: "terminal", outcome: interrupted });
   const output = await r.control("a", id, "output");
   expect((await r.read("a", output.result_id)).text).toContain("ready");
+});
+
+test("stop interrupts a provisional checkpoint while the job still holds suspension", async () => {
+  await using r = rig();
+  await r.launch("a");
+  const waiting = r.send("a", "park").catch(() => "stopped");
+  await r.inference.promise;
+  const pending = r.session.channels.suspend("a");
+  r.blocked.resolve();
+  await until(() => r.session.status().channels[0]?.activeTurn?.status === "suspended");
+  expect(r.session.status().channels[0]?.lifecycle).toBe("suspending");
+  const stopped = r.session.stop("test");
+  expect(stopped.channels[0]?.activeTurn).toBeUndefined();
+  expect((await pending).ok).toBe(false);
+  await waiting;
+});
+
+test("typed launch failures never return a job ID or send completion", async () => {
+  await using r = rig(false, async () => ({ ok: false, code: "launch_failed", message: "launch failed" }));
+  const result = await r.launch("a");
+  expect(result.code).toBe("launch_failed");
+  expect(result.id).toBeUndefined();
+  expect(r.records()[0]).toMatchObject({ state: "terminal", noticePending: false, outcome: { status: "failed", code: "launch_failed" } });
+  expect(r.session.snapshot().items).toHaveLength(1);
 });

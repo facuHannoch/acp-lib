@@ -306,6 +306,22 @@ operations affect jobs, following these rules. After a failure, report
 uncertainty when the outcome cannot be established. Preserve the original
 job identity and never relaunch a command to recover its result.
 
+### Lifecycle in the native harness
+
+A session owns its background jobs across turn completion and consumer
+disconnect. A conditional idle stop reports busy while a job is active.
+Explicit stop and process replacement fence launches immediately, cancel
+all live jobs, and wait for cleanup before releasing storage. An abrupt loss
+of the owning process closes a private pipe to a watcher that terminates the
+background process group. Unfinished records on reopen remain uncertain.
+
+Channel retirement cancels that channel's jobs after the retirement commits.
+Terminal records remain local to the session. A retired channel receives no
+further notices. A suspended channel or session retains undelivered notices.
+Resume retries them with the original item IDs and never restarts commands.
+Control requests wait for cleanup confirmation. If the client deadline
+expires first, status shows `suspending` until confirmation or owner shutdown.
+
 ## Edit tool
 
 `edit` changes files by exact-string replacement. Pi, OpenCode and Claude Code use
