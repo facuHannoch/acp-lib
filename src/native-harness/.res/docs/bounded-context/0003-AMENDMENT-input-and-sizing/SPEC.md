@@ -2,7 +2,7 @@
 
 Date: 2026-12-21
 
-Status: Draft for review, revision 5.
+Status: Draft for review, revision 6.
 Amends [bounded context](../0001-DESIGN/SPEC.md), the
 [model-aware budget amendment](../0002-AMENDMENT-model-budget/SPEC.md) section
 "Measuring and fitting a request",
@@ -93,9 +93,16 @@ Taking pending inputs at a boundary is specific to this harness and stays.
   `(input budget − fixed overhead) / 2 × 2`, using the minimum ratio of 2 bytes
   per token so the allowance still fits after calibration lowers the ratio.
 - The **fixed overhead** is the system prompt plus the largest tool offer across
-  the session's configured policies, with the host catalog and MCP tools known at
-  open, estimated at the same minimum ratio. It is recomputed only at the next
+  the session's configured policies, counting only tools known synchronously at
+  open (built-ins, the host catalog and static tools the entry point passes),
+  estimated at the same minimum ratio. It is recomputed only at the next
   executable open.
+- MCP tools and tools that a custom `configureTurn` supplies only at turn time
+  are not counted (revision 6). Discovery stays after open, so inspection-only
+  opens never spawn or connect servers, and storage open and recovery stay
+  synchronous. Those offers draw on the half of the remaining budget that take
+  never uses. If they exceed it, the build trims history or fails with
+  `context_limit` as for any other required material.
 - The allowance is passed to storage as an open option, before `recover()`, so
   every storage-side take path uses it: `boundaryPending`,
   `initialIntakeHasParticipant`, `routineHeldChannels` (also run by
@@ -103,7 +110,9 @@ Taking pending inputs at a boundary is specific to this harness and stays.
   (`engine.ts:869`) and reminder archive validation (`reminder-archive.ts:103`).
   The kernel receives the same value instead of the static `CONTEXT_LIMITS`.
   Without a harness open (archive tools, tests), storage uses the legacy
-  allowance.
+  allowance. An exported archive projects reminder wake state with the legacy
+  allowance, so import validation is deterministic. The next executable open
+  recomputes wake state with its own allowance during recovery.
 - Take measures stored text as raw UTF-8 bytes, as today. Inputs are taken in
   order while their bytes fit the allowance, and always at least one. The rest
   wait for the next boundary.
@@ -242,7 +251,9 @@ older harness open unchanged.
    connection. A 200 KiB log with an image attached is accepted.
 4. **Take.** Inputs whose total exceeds the allowance are taken across
    boundaries, each exactly once and in order. Routine wakes and recovery use the
-   same allowance. After calibration drops the ratio to 2, a full take still fits.
+   same allowance. After calibration drops the ratio to 2, a full take still fits
+   alongside the tools counted at open. An archive exported and imported without
+   an executable open validates its reminder wake state with the legacy allowance.
 5. **Too large for the model.** Without a profile, a 100 KiB input fails with
    `context_limit` and `limit: "input"`, and no provider request is sent.
 6. **History.** On a 1M profile, history beyond 256 KiB is read and sent.

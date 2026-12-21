@@ -139,3 +139,15 @@ applied, including M3 split into kernel, storage and interface commits.
   input_tokens and checks the exact quarter-byte estimate rounded up.
   bun run typecheck passed in native-harness and the repository root.
   Legacy failure details remain for M4. Awaiting review before M2.
+
+## 2026-12-21 · harneus-b · Revision 6, M2 open sequencing
+
+cod1 stopped M2 before editing: the take allowance must be installed before
+`recover()`, which runs inside the synchronous adapter open, while MCP discovery
+is asynchronous and must not run for inspection-only opens. Decided against a
+two-phase executable open. The fixed overhead counts only tools known
+synchronously at open; MCP and turn-time `configureTurn` tools draw on the
+half of the remaining budget that take never uses, and overflow behaves like
+any other required material. Exported archives project reminder wake with the
+legacy allowance, and executable recovery recomputes it. Entry points pass
+their static tools; custom callers get open-known tools only.
