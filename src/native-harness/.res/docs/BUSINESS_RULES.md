@@ -1,6 +1,6 @@
 # Native harness business rules
 
-Updated: 2026-11-19.
+Updated: 2026-12-21.
 
 This index records choices we might want to revisit, such as a default limit or
 what to show a user when an operation is interrupted. Each entry links to the
@@ -66,9 +66,22 @@ them with captured requests and the long-session fixture.
 | Text request estimate | Default to a 16,384-token context target, clamped to a lower configured model ceiling. Reserve 2,048 tokens for output and 1,024 for estimation error. Estimate one token per UTF-8 byte of serialized model-visible text and tool definitions for the initial text-only build. | Keeps the starting estimator simple and deliberately conservative. Tune with observed usage before adding image accounting. |
 | History allocation | Start with two thirds of the remaining budget for local history and one third for shared history. Either slice can use spare capacity from the other. | Preserve local conversation continuity on a busy shared session. |
 
+**Proposed** by [input size and request sizing 0003](bounded-context/0003-AMENDMENT-input-and-sizing/SPEC.md),
+revision 4. When shipped, these replace input admission, input take, context
+storage read and the text request estimate above:
+
+| Rule | Proposal | Why |
+| --- | --- | --- |
+| Input admission | No limit tied to the model. Transport limit only: 256 KiB of JSON-encoded text per input, refused with `input_too_large`. | OpenCode, Pi and Hermes have no message limit. One input must fit a 1 MiB frame. |
+| Input take | Up to 16 inputs in order while their bytes fit half of (input budget − fixed overhead), converted to bytes at open. Always at least one. | Inputs that fit batch together, a large one goes alone, and a batch can't overflow on its own. |
+| Context storage read | Required rows always read. History fills the remaining budget, newest first. Count caps of 64 records and 128 shared candidates stay. | Large windows get large history; a large input never fails the read. |
+| Input too large for the model | Trim optional history, then `context_limit` with `limit: "input"`. Never truncate. | Every reference harness keeps the user's text intact and fails clearly. |
+| Bytes per token | 4, calibrated per session and model from reported usage on text-only calls, clamped to 2–6. No extra margin. | Matches the reference harnesses. One byte per token overcharged about 4x. |
+| Provider context overflow | One new, smaller model call per turn, then `context_limit` with `limit: "provider_context"`. | OpenCode and Pi shrink and retry once. |
+| Live queue | Always admit one event while draining; 1 MiB applies to the events behind it. | Two full-size events must not fail a connection. |
+| Reminder text, timeline fields | Own constants at 8 KiB. | They aren't conversation inputs. |
+
 Store adjustable defaults together in the context module at implementation.
-Validate that one admitted item fits an empty intake batch and that the two
-reserves leave a positive request input budget.
 
 ## Operator and consumer controls
 
@@ -109,6 +122,21 @@ accepts up to 20 neighbors on each side and returns at most 20 fragments
 per page. Storage output is capped at 32 KiB of JSON. The model-tool
 adapter requests at most 8 KiB so paged JSON and its cursor can fit in
 active inference without the generic tool-result string shortening.
+
+## Shell and edit
+
+**Proposed** by [shell execution](shell-execution/0001-DESIGN/SPEC.md), revision 3.
+
+| Rule | Proposal | Why |
+| --- | --- | --- |
+| Long output | The harness stores full output in its own file store and returns head and tail with a result ID. `read_tool_result` reads it (offset, length, `pattern`) without approval, scoped to the channel. With `shell`, the file path is also given. May be revisited. | OpenCode, Claude Code and Pi do this. Reading through `shell` alone would prompt on every read and expose output across channels. |
+| Output view | Head and tail of each stream up to about 50 KB or 2,000 lines in total, within the inline result limit. | The common threshold in OpenCode, Pi and Hermes. |
+| Output retention | 7 days, then `result_expired`. | OpenCode keeps tool output for 7 days. |
+| Default decision | `shell` and `edit` ask unless a policy names them. The policy fallback does not apply. | Claude Code and Codex ask first. Legacy allow-all configs must not silently run commands. |
+| Outside the workspace | `outsideWorkspace` defaults to ask, for `edit` only. | Catches mistakes without blocking. Shell paths can't be checked without a sandbox. |
+| Subprocess environment | Inherit, minus harness credentials and names containing `KEY`, `SECRET`, `TOKEN` or `PASSWORD`. | Real tools need the user's environment. Secrets stay out. |
+| Edit file size | Reject files over 1 MiB and binary files. | Exact-string edits on larger files are unreliable and costly to diff. |
+| Foreground timeout | Two minutes unless the call sets `timeoutMs`. | Matches common defaults; long work goes to background jobs. |
 
 ## Web search and fetch
 

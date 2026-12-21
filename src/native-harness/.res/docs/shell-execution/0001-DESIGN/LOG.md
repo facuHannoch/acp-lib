@@ -1,0 +1,80 @@
+# Shell execution · log
+
+## 2026-12-21 02:05 (UTC-3) · harneus-b · revision 2 of the spec
+
+Prompted by the [12-21 gaps report](../../todos/12-21-REPORT-native-harness-gaps.md),
+Gap 1. The spec was never implemented, so it is revised in place rather than amended.
+
+RP decisions (2026-12-21):
+
+- **Tool set.** Ship `shell` and one `edit` tool. `read`, `write`, `list` and
+  `grep` are deferred, because the model reads and searches through the shell.
+- **Edit approach.** `edit` uses exact-string replace, not a patch format. Line-number
+  edits, unified diffs and whole-file rewrites were rejected as error-prone.
+- **Runner.** It lives in the harness. The harness must be self-sufficient, with no
+  dependency on acp-client's `terminal/*` or `fs/*` or on host callbacks.
+- **Workspace.** The working directory is sent at open, as ACP agents receive it in
+  `session/new`. acp-client sends `conversationDefaults.cwd`.
+- **Outside the workspace.** Paths there are allowed, gated by the
+  `outside_workspace` policy entry, with `ask` as the proposed default.
+
+Proposals in this revision that still need RP review: latest open wins for `cwd`;
+no workspace means no `shell`/`edit`; the subprocess environment allowlist; the
+workspace section in the system prompt; the edit details (whitespace tolerance,
+file creation, atomicity).
+
+Current state checked: `src/agent.ts:175` and `:308`, `src/native/connection.ts:25`,
+`interfaces/protocol/server.ts:282`.
+
+## 2026-12-21 (UTC-3) · harneus-b · review 0001 and revision 3
+
+[Review 0001](reviews/0001-review.md) found three blockers. The RP asked for a
+model that copies what other harnesses already do instead of adding limits.
+Only the single timeline, parallel conversations and policies are fixed; the
+rest of the implementation can change.
+
+RP decision (2026-12-21), may be revisited:
+
+- **Long output.** Hybrid, as OpenCode, Claude Code and Pi do. The harness stores
+  the full output in its own file store and returns head and tail with a result
+  ID. `read_tool_result` reads the harness store first (host only for host
+  functions), gains `pattern`, needs no approval and stays channel-scoped. With
+  `shell`, the result also gives the file path. Shell-only reading was rejected:
+  with `shell` at ask, every read would prompt, and any channel could read any
+  other channel's output file. Recorded in business rules.
+
+Applied in revision 3 as part of the same model (proposals, RP review pending):
+
+- `shell` and `edit` default to ask and ignore the policy fallback (review B3).
+- The environment is inherited minus harness credentials and secret-looking
+  names, replacing the allowlist that would break real use (M11).
+- The boundary is stated as approval, not isolation, as in OpenCode, Pi and
+  Hermes (B2). No "trusted only" restriction.
+- `outsideWorkspace` is a typed policy field checked for `edit` only; `shell`
+  is not path-checked (M1, m9). Corrected the Codex and OpenCode claims.
+- Edit: re-match after approval (`stale`), temp file plus rename, per-path
+  serialization, symlink resolution (M3–M5).
+- A new `cwd` applies from the next model call.
+
+Still open from the review: the load and storage format change for the
+workspace (M6, M7), approval request fields (M2), the edit runner contract
+(M10), decision records to name (M12), the workspace path in tool descriptions
+instead of the system prompt (m1), the outdated handoff and implementation brief
+(M8, M9), and whether attachment tools fall under `outsideWorkspace` (m10).
+
+## 2026-12-21 (UTC-3) · harneus-b · M0 questions settled
+
+RP decisions (2026-12-21), applied to the spec:
+
+- Workspace: optional `cwd` on create and open; load view
+  `workspace: { cwd, available }`; storage version bump, older sessions open
+  without a workspace (review M6, M7).
+- Approval request: `command`, `cwd`, `outsideWorkspace`, `diff` up to 16 KiB
+  (M2).
+- One execution port with `run`, `read`, `writeAtomic`, `realpath`, shared by
+  `shell` and `edit` (M10).
+- Workspace path in the tool descriptions, system prompt unchanged (m1).
+- Attachment tool paths go through `outsideWorkspace` (m10).
+- Background jobs ship in this delivery (plan M5).
+- Work split: cod1 implements input sizing, cod2 implements shell, harneus-b
+  coordinates and reviews milestone gates.

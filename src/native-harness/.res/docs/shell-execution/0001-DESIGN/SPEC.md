@@ -1,10 +1,62 @@
 # Shell execution
 
-Date: 2026-11-22
+Date: 2026-11-22 · revised 2026-12-21
 
-Status: Proposed for M2. The first delivery includes foreground execution,
-tracked background jobs, and per-call timeouts. See the
+Status: Proposed. The first delivery includes the session workspace, foreground
+execution, tracked background jobs, per-call timeouts, and the `edit` tool. See the
 [implementation brief](IMPLEMENTATION-BRIEF.md) for the proposed code structure.
+
+Revision 2 (2026-12-21) adds the [session workspace](#session-workspace), the
+in-harness runner decision, the subprocess environment, workspace guidance for the
+model, and the [edit tool](#edit-tool). It was prompted by the
+[12-21 gaps report](../../todos/12-21-REPORT-native-harness-gaps.md), Gap 1.
+Decisions are in the [log](LOG.md).
+
+Revision 3 (2026-12-21) follows the [first review](reviews/0001-review.md). It
+adds harness-owned [long output](#long-output), makes `shell` and `edit` ask by
+default, replaces the environment allowlist with inheritance minus secrets,
+narrows the outside-workspace check to `edit`, and adds the edit write rules.
+
+## Session workspace
+
+The workspace is the directory an Agent works in. It is the default `cwd` for
+`shell` and the base for relative `edit` paths.
+
+- **Supplied at open.** `session/create` and `session/open` take an optional `cwd`:
+  an absolute path in the harness environment. ACP agents receive their directory
+  the same way in ACP `session/new`.
+- **Stored with the session.** Background jobs, reminders and recovered turns know
+  the workspace before any later open.
+- **The latest open wins.** An open with `cwd` replaces the stored value, and an
+  open without one keeps it. The new value applies from the next model call;
+  a command already running keeps its directory. A session moved to another
+  machine can therefore rebind its workspace. The load view reports the current
+  value.
+- **Hosts.** acp-client sends `conversationDefaults.cwd`, the value it already
+  passes to ACP agents. The standalone CLI takes `--cwd`, defaulting to its process
+  directory. The harness does not depend on acp-client for any of this.
+- **No workspace, no tools.** Without a workspace, `shell` and `edit` are not
+  offered. The harness never guesses a directory. Its own home holds session
+  storage and is not a workspace.
+- **Missing directory.** If the workspace does not exist at dispatch, the call is
+  rejected with a typed error and no process starts.
+
+### Workspace guidance for the model
+
+When a workspace is set, the `shell` and `edit` tool descriptions give the
+workspace path, say that `shell` runs commands there and `edit` changes files,
+name the shell syntax, and point relative paths at the workspace. The system
+prompt is unchanged, so it stays stable and cacheable. An agent with a workspace
+must not need to guess whether it can see files.
+
+### Workspace on the wire and in storage
+
+- `cwd` is optional on `session/create` and `session/open`.
+- The load view reports `workspace: { cwd, available }`, where `available` says
+  whether the directory exists now. Without a workspace the field is absent.
+- The storage format version goes up by one. Sessions written by an older
+  harness open with no workspace until an open supplies one. An older harness
+  refuses the new format as it does any newer version.
 
 ## Implementation handoff
 
@@ -87,9 +139,10 @@ description tells the model which shell syntax is available.
 ```
 
 `command` is a non-empty shell command string. An omitted `cwd` uses the
-workspace selected by the launcher. An explicit `cwd` is an absolute path in the
-runner's environment. A `cd` affects that invocation and its children. Later
-calls and other channels keep their own directories.
+[session workspace](#session-workspace). An explicit `cwd` is either an absolute
+path in the runner's environment or a path relative to the workspace. A `cd`
+affects that invocation and its children. Later calls and other channels keep
+their own directories.
 
 `background` defaults to false. `timeoutMs`, when supplied, is a positive
 integer in milliseconds and measures execution after launch. Foreground
@@ -103,10 +156,39 @@ available output. A failure to start, deadline expiry, or interruption uses
 the existing execution outcome conventions. Budget the complete serialized
 result in UTF-8, including escaping and result metadata.
 
-When retaining complete output, return a scoped reference through the existing
-`read_tool_result` contract. The producer owns retention and expiry. The
-harness checks session, channel, and invocation ownership before routing a
-read. Indicate when clipped output has no readable reference.
+Output larger than the inline view is handled as described in
+[long output](#long-output).
+
+## Long output
+
+The harness stores what it produces. Long shell output never depends on
+acp-client or a host callback. This follows OpenCode, Claude Code and Pi: the
+full output goes to a file, the model sees a bounded view, and it reads the rest
+through a tool that needs no approval. This decision may be revisited.
+
+- **Bounded view.** When stdout or stderr exceeds the
+  [business-rules limits](../../BUSINESS_RULES.md#shell-and-edit), the result
+  shows the head and the tail of each stream and says how much was omitted.
+  Exit status and metadata are always present. The complete result stays within
+  the inline result limit.
+- **Harness result store.** The complete output is written to a file under the
+  harness home, scoped to the session and channel, and gets a result ID. The
+  store is local to the harness and survives a harness restart until it expires.
+- **Reading it back.** `read_tool_result` reads harness-stored results first and
+  falls back to the host executor only for host function results. It keeps the
+  existing `offset` and `length` arguments and channel scoping, and gains an
+  optional `pattern` that returns matching lines with line numbers, bounded by
+  the per-read size. Reading needs no approval and works without a workspace.
+- **Path for shell users.** When the session has `shell`, the result also gives
+  the file path so the model can use `grep`, `jq` or `tail`. Those reads are
+  ordinary `shell` calls under the shell's policy.
+- **Expiry.** Stored output is deleted after the retention period in business
+  rules. A read after expiry returns `result_expired`; the original tool outcome
+  is unchanged.
+
+`read_tool_result` is offered whenever `shell` or a host catalog is offered, so
+the offered list stays stable within a session. Today it is offered only with a
+catalog.
 
 ## Permission and dispatch
 
@@ -114,11 +196,28 @@ Reuse the shared policy, approval, dispatch, and result lifecycle. Use the
 [web tools](../../web-tools/0001-DESIGN/SPEC.md) as a reference for checked
 registration. Validate availability and the resolved arguments before approval.
 Pair unavailable or malformed calls with a rejection before prompting or
-starting a process. If approval is required, show the exact command and working
+starting a process. The approval request carries `command`, `cwd`,
+`outsideWorkspace` and, for `edit`, `diff` (at most 16 KiB, marked when cut).
+If approval is required, show the exact command and working
 directory. Recheck availability at dispatch, execute the approved arguments,
 and record the call and paired outcome through the existing tool lifecycle.
 Command-specific rules such as matching a Git subcommand can be added to the
-permission layer later. The initial policy applies to `shell` as a tool.
+permission layer later. The initial policy applies to `shell` and `edit` as tools.
+
+**Ask by default.** `shell` and `edit` default to `ask`, as in Claude Code and
+Codex. A policy allows or denies them by naming them. The policy `fallback`
+does not apply to them, so existing configs whose fallback is allow, including
+legacy configs, get the tools with approval rather than silently unrestricted.
+This mirrors the existing rule that MCP needs an explicit decision.
+
+**Outside the workspace.** Paths there are allowed, not blocked. An `edit` whose
+resolved path is outside the workspace is checked against a typed policy field,
+`outsideWorkspace: "allow" | "ask" | "deny"`, which defaults to `ask`. The
+stricter of it and the `edit` decision applies, with one approval. The prompt
+and the result say the target is outside the workspace. Symlinks are resolved
+before the check. `shell` commands are not path-checked: a command can `cd` or
+name any path, and only a sandbox can enforce that. OpenCode's
+`external_directory` is the closest reference; its current default is allow.
 
 ## Runner and execution environment
 
@@ -132,25 +231,33 @@ paired result. Keep the schema, validation, defaults, result formatting,
 runner adapter, and job operations in the shell capability. Integrate any
 shared resource lifecycle hooks independently of tool names.
 
-The deployment selects the runner and its environment. If the harness is
-already inside the Agent container and that container provides the intended
-boundary, the runner can be an in-process adapter that spawns Bash there. If
-execution happens in a different environment, the runner can dispatch to it
-behind the same tool contract. A sandbox controls which filesystem mounts,
-network access, and resources the processes receive. The working directory
-selects a starting location within that environment.
+**The harness owns the runner.** The harness must work without acp-client. The
+first runner spawns Bash in the harness's own environment. It does not use
+acp-client's `terminal/*` or `fs/*` support or host function callbacks.
+A runner for a different environment can be added later behind the same contract.
 
-Start with one supported Linux deployment and verify the boundary from an
-actual command. Reuse the existing Agent environment if it keeps harness-only
-credentials and process state out of reach. Otherwise, run commands in a
-separate execution environment. Supply an explicit subprocess environment
-with credentials intended for commands. Isolation also covers what commands
-can access through mounted files and process information. A local subprocess
-can serve trusted development with its host access documented. The model
+**Subprocess environment.** Commands inherit the harness process environment,
+so proxies, toolchains and version managers work. Before spawning, the runner
+removes the credentials the harness itself uses (every variable named as a
+credential reference in managed config) and any variable whose name contains
+`KEY`, `SECRET`, `TOKEN` or `PASSWORD`. The host can pass extra variables for
+commands at open. A test verifies that `env` inside a command shows no provider
+key.
+
+**Boundary.** Commands run as the harness's user, as in OpenCode, Pi and Hermes.
+Approval is the safety mechanism, not isolation: an approved command can reach
+anything that user can. Deployments that need isolation run the harness inside
+a container, or later use a sandboxed runner behind the same contract. The model
 chooses the command and directory. Deployment owns the target and its access.
 
+**Execution port.** One port serves both tools: `run` for commands, and file
+operations `read`, `writeAtomic` and `realpath` for `edit`. A sandboxed runner can
+later replace both by implementing the same port.
+
 The [attachment tools](../../tools-and-callbacks/0003-DESIGN-attachment-tools/SPEC.md)
-copy inputs into this same runner environment and publish outputs from it.
+copy inputs into this same runner environment and publish outputs from it. Their
+source and destination paths go through the same `outsideWorkspace` check as
+`edit`.
 
 ## Foreground execution
 
@@ -202,6 +309,47 @@ and session-wide lifecycle operations affect jobs. After a failure, report
 uncertainty when the outcome cannot be established. Preserve the original
 job identity and never relaunch a command to recover its result.
 
+## Edit tool
+
+`edit` changes files by exact-string replacement. Pi, OpenCode and Claude Code use
+this approach. Codex's patch format works reliably mainly with OpenAI models, and
+the harness runs many providers. `read`, `write`, `list` and `grep` are not offered:
+the model reads and searches through `shell`, as it does in Codex. Revisit them if
+agents without a shell need to inspect files.
+
+```json
+{
+  "path": "src/index.ts",
+  "edits": [{ "old": "const a = 1;", "new": "const a = 2;", "replaceAll": false }]
+}
+```
+
+- `path` is relative to the workspace or absolute. The edit runs in the same
+  environment as `shell`, through the same runner.
+- Each `old` must match exactly once unless `replaceAll` is true. Edits apply in
+  order to the result of the previous edit.
+- When there is no exact match, accept a unique match that differs only in trailing
+  whitespace or line indentation, and say so in the result. Otherwise fail with
+  `not_found`, or with `ambiguous` and the match count.
+- The call is atomic. All edits apply or none do, and an error identifies the
+  failing edit by index. The file is written once, preserving its line endings and
+  mode.
+- An empty `old` on a missing file creates it, along with any missing parent
+  directories. An empty `old` on an existing file is `invalid_arguments`. Deleting
+  and moving files go through `shell`.
+- Binary files and files over a size limit set in business rules are rejected
+  with a typed error.
+- The result carries a short unified diff, bounded like other tool results. If
+  approval is required, the prompt shows the same diff.
+- After approval the harness reads the file again and repeats the match. If any
+  edit no longer applies, the call fails with `stale` and nothing is written; the
+  model reads the file and retries.
+- Writes go to a temporary file in the same directory, are flushed, and replace
+  the original by rename. Edits to the same resolved path run one at a time
+  across channels.
+- The path is resolved through symlinks before the outside-workspace check and
+  the write.
+
 ## Acceptance
 
 1. Run commands in two different directories from concurrent channels. Show
@@ -209,11 +357,9 @@ job identity and never relaunch a command to recover its result.
 2. Show that denied, unavailable, and malformed calls start no process. Verify
    that unavailable and malformed calls produce a paired rejection without an
    approval prompt, and that approval shows the exact command and directory.
-3. Verify stdout, stderr, exit status, bounded output, retained output reads,
-   and per-call timeouts and interruption for commands with child processes.
+3. Verify stdout, stderr, exit status, bounded output, and per-call timeouts and interruption for commands with child processes.
    Test Bash exiting while a child still holds an
-   output pipe open. Exercise the supported execution boundary with a visible
-   workspace, an inaccessible path, and a harness-only secret.
+   output pipe open.
 4. Show that the original turn ends while the
    job runs, then observe completion waking an unattached idle channel and
    steering an active channel. Verify status, output, cancellation, and retry
@@ -223,3 +369,30 @@ job identity and never relaunch a command to recover its result.
    of its job and the other job continues. Check the launch race, pending status
    if confirmation misses the deadline, notice delivery after resume, and that
    the interrupted job runs only once.
+6. **Workspace.** Create a session with `cwd`, then verify:
+   - an omitted `cwd` runs there, and a relative `cwd` resolves against it;
+   - reopening with a different `cwd` rebinds it, and the load view reports it;
+   - a session without a workspace offers neither `shell` nor `edit`;
+   - a missing workspace directory rejects the call before any process starts.
+7. **Environment.** With a provider key and a `*_TOKEN` variable in the harness
+   environment, `env` inside a command shows neither. `PATH`, ordinary inherited
+   variables and host-supplied variables are present.
+8. **Edit.**
+   - Covers exact, `replaceAll`, whitespace-tolerant, `not_found` and `ambiguous`
+     replacements.
+   - An atomic failure leaves the file unchanged.
+   - Covers creating a new file, CRLF and mode preservation, and binary rejection.
+   - The diff appears in the result and in the approval prompt.
+   - A file changed between approval and apply fails with `stale` and is not
+     written. Two channels editing one file serialize.
+9. **Permissions.** With a legacy allow-all config, `shell` and `edit` ask. An
+   `edit` target outside the workspace, including through a symlink, asks by
+   default and is allowed or denied when `outsideWorkspace` says so. A
+   scripted scenario reproduces the glasses-transport-f request ("check
+   ./agents-even"). The agent lists the directory with `shell` and makes no web
+   calls.
+10. **Long output.** A command printing more than the view limits returns head,
+    tail and a result ID. With no host connected, `read_tool_result` reads it by
+    offset and by `pattern` without approval. Another channel gets
+    `result_forbidden`. After expiry the read returns `result_expired`. With a
+    workspace, the result also gives the file path.
