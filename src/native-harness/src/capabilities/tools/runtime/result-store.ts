@@ -47,32 +47,47 @@ export function createResultStore(directory: string, sessionId: string, now = Da
   }
   sweep();
 
+  async function begin(owner: { channel: string; invocationId: string }) {
+    const expires = now() + retentionMs;
+    const resultId = `${expires}-${randomUUID()}`;
+    const path = pathFor(owner, resultId, expires);
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    const file = await open(path, "wx", 0o600);
+    const reference = { source: "harness" as const, resultId, bytes: 0, retention: "durable" as const,
+      expiresAt: new Date(expires).toISOString() };
+    schedule(expires);
+    // Serialize writes from the two concurrent drains. Each drain waits for
+    // its own chunk, so a slow disk cannot accumulate an unbounded queue.
+    let tail = Promise.resolve();
+    return {
+      path, reference,
+      append(chunk: Uint8Array) {
+        return tail = tail.then(async () => { await file.writeFile(chunk); reference.bytes += chunk.byteLength; });
+      },
+      async close() {
+        try { await tail; await file.sync(); } finally { await file.close(); }
+      },
+    };
+  }
   return {
     close() { closed = true; clearTimeout(timer); },
+    begin,
     async write(owner, output, signal) {
       signal.throwIfAborted();
-      const expires = now() + retentionMs;
-      const resultId = `${expires}-${randomUUID()}`;
-      const path = pathFor(owner, resultId, expires);
-      await mkdir(root, { recursive: true, mode: 0o700 });
-      const file = await open(path, "wx", 0o600);
-      let bytes = 0;
+      const writer = await begin(owner);
       try {
         try {
           for await (const chunk of output instanceof Uint8Array ? [output] : output) {
             signal.throwIfAborted();
-            await file.writeFile(chunk);
-            bytes += chunk.byteLength;
+            await writer.append(chunk);
           }
-          await file.sync();
-          signal.throwIfAborted();
-        } finally { await file.close(); }
+        } finally { await writer.close(); }
+        signal.throwIfAborted();
+        return { path: writer.path, reference: writer.reference };
       } catch (error) {
-        await unlink(path).catch(() => {});
+        await unlink(writer.path).catch(() => {});
         throw error;
       }
-      schedule(expires);
-      return { path, reference: { source: "harness", resultId, bytes, retention: "durable", expiresAt: new Date(expires).toISOString() } };
     },
     async read(request, signal) {
       signal.throwIfAborted();
