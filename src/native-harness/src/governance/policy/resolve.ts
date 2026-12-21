@@ -11,6 +11,8 @@ export function resolvePolicy(config: ManagedConfig, explicit?: string | null, c
 }
 /** A taken input contributes all its policy names; no pending input is passed. */
 export function toolDecision(config: ManagedConfig, references: readonly string[], tool: string): ToolDecision {
+  // The reader checks ownership against committed results before accessing bytes.
+  if (tool === "read_tool_result") return "allow";
   if (tool.startsWith("mcp__")) {
     return references.length > 0 && references.every(name => name !== "__legacy_allow" &&
       Object.hasOwn(config.policies, name) && config.policies[name]?.mcp === "allow") ? "allow" : "deny";
