@@ -100,7 +100,11 @@ export function storageConformance(name: string, location: () => SessionStorageA
         expect(read.localHistory.map(e => e.seq)).toContain(local.seq);
         expect(read.sharedHistory).toEqual([]);
         expect(read.policyNames).toEqual(["guest", "owner"]);
-        expect(ok(s.readInferenceContext({ ...request, limits: { ...contextLimits, maxReadRecords: 1 } }))).toEqual({ code: "context_limit" });
+        // The trigger fits one record and the newly taken steer is exempt.
+        // The independent policy read still needs both guest and owner.
+        const oneRecord = { ...contextLimits, maxReadRecords: 1 };
+        expect(ok(s.readInferencePolicies(turnId, oneRecord))).toEqual({ code: "context_limit" });
+        expect(ok(s.readInferenceContext({ ...request, limits: oneRecord }))).toEqual({ code: "context_limit" });
         refused(s.readInferenceContext({ ...request, channelId: "busy" }), "not_found");
         const withShared = ok(s.readInferenceContext({ ...request, limits: { ...contextLimits, maxSharedCandidates: 8 } }));
         if ("code" in withShared) throw new Error(withShared.code);

@@ -16,9 +16,9 @@ transport admission from request fitting as specified in
   content. Allow one draining frame plus 1 MiB queued behind it.
 - Before recovery, share one raw text allowance across kernel, storage and
   routine checks. At two bytes/token subtract system and largest configured
-  policy offer from the input budget, then allocate half the remainder to
-  intake and the full remainder to history. Take up to 16 in order, always
-  at least one. Direct storage opens default to legacy intake.
+  policy offer from the input budget. In bytes, intake = remaining tokens
+  × 2 / 2 and history maxReadBytes = remaining tokens × 2. Take up to 16 in
+  order, always at least one. Direct storage opens default to legacy intake.
 - Read taken inputs whole outside history caps. Retain other required rows
   and complete policy evidence. Keep the latest exchange whole for tools
   with `keepLatestWhole` (including web and MCP). Trim optional history first.

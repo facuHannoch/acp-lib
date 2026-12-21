@@ -81,3 +81,20 @@ applied, including M3 split into kernel, storage and interface commits.
   and intake on both adapters. Remove the marker when M2 implements 0045.
   Rechecked the three parser/limit tests after narrowing fixture types.
   bun run typecheck passed. Awaiting review before M1.
+
+## 2026-12-21 13:48 (UTC-3) · cod1 · M0 review fixes
+
+- Only newly taken rows bypass the record cap. The one-record fixture still
+  overflows because its two policies exceed the independent policy cap.
+  Added a direct policy assertion. Documented the legacy web/MCP default,
+  the byte formulas in 0045 and invalid_request for scripted context rejection.
+- M1 must strip keepLatestWhole from tool definitions before Chat Completions
+  serialization and sizing. Verify equal wire bytes with and without the flag.
+- M3 must replace validateMixedParts' raw part and tag count with admission
+  of the JSON-encoded joined projection after retry lookup. Raising inputBytes
+  already affects direct storage callers. The kernel still passes 8 KiB.
+  Make StorageError discriminate input_too_large with both counts when
+  updating engine.ts Fail and failure(), which currently retain only code
+  and message. Require both counts through the kernel and RPC mapping.
+- Focused five-file suite reported 109 pass, 0 fail (six expected failures
+  pending M2), 1298 assertions. bun run typecheck and git diff --check passed.

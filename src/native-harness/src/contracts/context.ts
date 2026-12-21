@@ -25,7 +25,10 @@ export type ContextTurnOutcome = Pick<StoredTurn, "channelId" | "turnId" | "stat
  * Each record list is ordered by timeline sequence. Merge required and optional
  * turn records by sequence before rendering them. Taken inputs, trigger,
  * active attachment inputs and required tool exchanges are read in full.
- * Count or complete policy evidence overflow reports context_limit. */
+ * Newly taken rows never count against maxReadRecords, even when they are
+ * the trigger or contain attachments. Each remaining trigger, active
+ * attachment input and required exchange row counts once. Return context_limit
+ * if these rows exceed the cap or complete policy evidence cannot fit. */
 export interface InferenceRead {
   readonly required: readonly TimelineEntry[];
   readonly optionalTurn: readonly TimelineEntry[];
@@ -38,12 +41,16 @@ export interface InferenceRead {
   readonly policyNames: readonly string[];
 }
 
-/** Read taken inputs outside the record, history byte and take bounds.
- * Fill optional history newest first. Other open-turn rows remain trimmable. */
+/** Read newly taken inputs outside the record, history byte and take bounds.
+ * As in InferenceRead, other required rows consume record slots before optional
+ * history, newest first. Other open-turn rows remain trimmable. Independently,
+ * both reads require all policy names within maxReadRecords and maxReadBytes. */
 export interface InferenceStorageReads {
   readInferencePolicies(turnId: number, limits: ContextLimits): StorageResult<readonly string[] | { readonly code: "context_limit" }>;
   readInferenceContext(input: { channelId: string; turnId: number; limits: ContextLimits;
-    /** Names of tools whose latest exchange must be returned whole. */
+    /** Require the latest exchange whole if it calls any listed tool.
+     * Omission preserves web_search, web_fetch and names starting with mcp__.
+     * An explicit list replaces that default, including an empty list. */
     keepLatestWhole?: readonly string[] }):
     StorageResult<InferenceRead | { readonly code: "context_limit" }>;
 }
