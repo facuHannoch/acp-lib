@@ -3,7 +3,15 @@ import type { McpServer } from "./mcp.ts";
 /** Decisions 0016 and 0017: a validated portable session configuration.
  * Script files and credential environment variables are destination resources. */
 export type ToolDecision = "allow" | "ask" | "deny";
-export interface ToolPolicy { fallback: ToolDecision; mcp?: "allow" | "deny"; tools: Record<string, ToolDecision> }
+/** Shell and edit ignore fallback and default to ask. Scoped result reads and
+ * shell_job bypass policy. Decision 0047. */
+export interface ToolPolicy {
+  fallback: ToolDecision;
+  mcp?: "allow" | "deny";
+  /** Fingerprinted, default ask. Combine with edit and attachment path decisions by maximum restriction. */
+  outsideWorkspace?: ToolDecision;
+  tools: Record<string, ToolDecision>;
+}
 /** Opt-in request sizing for a managed Chat Completions model. Decision 0037. */
 export interface ModelContextBudget {
   contextWindowTokens: number;
@@ -31,6 +39,8 @@ export interface ExaSearchConfig { backend: "exa"; apiKeyEnv?: string; maxResult
 export type WebFetchConfig = { backend: "exa"; apiKeyEnv?: string; deadlineMs?: number } | { backend: "http"; deadlineMs?: number };
 export interface WebConfig { webSearch?: ExaSearchConfig; webFetch?: WebFetchConfig }
 export interface ManagedConfig {
+  /** Inherited names exempt from the secret-name filter. Managed credentials always stay excluded. */
+  shell?: { keepEnv?: string[] };
   version: 1;
   limits?: { unattendedTurns?: number; mcpCallTimeoutMs?: number };
   mcpServers?: Record<string, McpServer>;
@@ -56,6 +66,14 @@ export interface ItemPolicy {
  * IDs are unique within the lifetime of a server and cannot authorize a
  * different request. Requests never survive restart as grants. */
 export interface ApprovalRequest {
+  /** Exact shell command and effective absolute working directory. */
+  command?: string;
+  cwd?: string;
+  /** Determined after symlink resolution for path-checked operations. */
+  outsideWorkspace?: boolean;
+  /** Unified edit preview, at most 16 KiB. */
+  diff?: string;
+  diffTruncated?: boolean;
   requestId: string;
   channel: string;
   turnId: string;
@@ -74,4 +92,4 @@ export type ApprovalCloseReason = "approval_denied" | "approval_timeout" | "appr
   | "tool_unavailable";
 
 /** A skipped call records a paired tool result with this stable reason. */
-export interface SkippedToolResult { ok: false; code: ApprovalCloseReason | "policy_denied"; message: string }
+export interface SkippedToolResult { ok: false; code: ApprovalCloseReason | "policy_denied" | "workspace_unavailable"; message: string }

@@ -2,6 +2,8 @@ import type { ApprovalCloseReason, ApprovalRequest } from "./config-permissions.
 import type { ChannelChangeResult, ChannelStatusResult, ItemStatus, StoredMessage, PendingChannelChange, ProtocolConfig, TurnStatus } from "./protocol.ts";
 
 export interface OpenResult {
+  /** Absent until an executable create or open binds a directory. */
+  workspace?: import("./execution.ts").WorkspaceView;
   inspector?: import("./inspector.ts").InspectorStatus;
   webUnavailable?: import("./web.ts").WebUnavailable;
   mcpServers?: Record<string, import("./mcp.ts").McpServerStatus>;
@@ -74,6 +76,8 @@ export interface OperatorMethods {
 }
 
 export interface LoadResultOpenParams {
+  /** Absolute directory. Omission preserves the binding. A different path on a view open is invalid_state. */
+  cwd?: string;
   /** Executable owning launcher material, never saved. */
   inferenceRelayGrant?: import("./protocol.ts").InferenceRelayGrant;
   mcpRuntimeHeaders?: import("./mcp.ts").McpRuntimeHeaders;

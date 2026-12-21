@@ -99,3 +99,25 @@ literal with `ignoreCase`; path scoping stated; reserved names and policy
 fingerprint; missing directory is a dispatch error; CLI resume keeps the
 workspace; AC9 rewritten; handoff section and implementation brief replaced by
 the plan. Merge order with cod1 in PLAN M0. Decisions 0046–0048 reserved.
+
+## 2026-12-21 13:44 (UTC-3) · cod2 · M0 contract draft
+
+Decisions 0046–0048 and contracts cover workspace binding and format 11,
+execution, permissions, producer-scoped results, jobs and lifecycle hooks.
+No runtime changes. Input sizing owns `keepLatestWhole`.
+
+On 2a4f3d99, `bun run typecheck` passed and
+`bun test ./test/{boundaries,config-policy,tools-catalog,tools-protocol,storage-memory,storage-sqlite}.test.ts`
+passed 146 tests with zero failures. These check compatibility of existing
+behavior. Rebase on input-sizing M0 and review remain pending.
+
+## 2026-12-21 13:54 (UTC-3) · cod2 · M0 ready for review
+
+Rebased on e2bdb5a3 after the attachment contract import on 9f5165f9
+failed the boundary test. ShellResultToolDefinition now requires
+`keepLatestWhole: true` for shell and read_tool_result.
+
+`bun run typecheck` and `git diff --check e2bdb5a3` passed.
+`bun test ./test/boundaries.test.ts` passed (1 test).
+`bun test ./test/{config-policy,tools-catalog,tools-protocol,storage-memory,storage-sqlite}.test.ts`
+passed (151 tests, zero failures). Runtime work awaits the M0 gate.

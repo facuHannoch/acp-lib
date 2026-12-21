@@ -2,6 +2,7 @@
  * script is a destination-side file reference, retained verbatim; it is not
  * embedded or required to exist during import. */
 export interface PortableSessionConfig {
+  shell?: import("./config-permissions.ts").ManagedConfig["shell"];
   version: 1;
   limits?: import("./config-permissions.ts").ManagedConfig["limits"];
   mcpServers?: Record<string, import("./mcp.ts").McpServer>;

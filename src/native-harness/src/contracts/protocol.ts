@@ -17,6 +17,7 @@ export interface InitializeParams {
   subscription: Subscription;
 }
 export interface ProtocolConfig {
+  shell?: import("./config-permissions.ts").ManagedConfig["shell"];
   version: 1;
   limits?: import("./config-permissions.ts").ManagedConfig["limits"];
   mcpServers?: Record<string, import("./mcp.ts").McpServer>;
@@ -31,6 +32,8 @@ export interface ProtocolConfig {
 export type InferenceRelayGrant = { baseUrl: string; bearerToken: string } &
   ({ lifetime: { mode: "process" }; expiresAtMs?: never } | { expiresAtMs: number; lifetime?: never });
 export interface CreateParams {
+  /** Absolute harness directory. Without one, shell and edit are absent. */
+  cwd?: string;
   inferenceRelayGrant?: InferenceRelayGrant;
   /** Executable owning launcher material, never saved. */
   mcpRuntimeHeaders?: import("./mcp.ts").McpRuntimeHeaders;
@@ -167,6 +170,8 @@ export type StoredMessage = { messageId: string; channel: string; turnId: string
 
 /** Internal view retained for development and test projections. The wire uses OpenResult and focused reads. */
 export interface LoadResult {
+  /** Absent until an executable create or open binds a directory. */
+  workspace?: import("./execution.ts").WorkspaceView;
   status: StatusResult;
   turns: TurnStatus[];
   items: ItemStatus[];

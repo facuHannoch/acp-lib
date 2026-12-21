@@ -86,6 +86,9 @@ export interface ChannelControls {
 }
 
 export interface PersistentSessionOptions {
+  /** Session-owned resources can outlive a turn. */
+  resources?: import("./execution.ts").ResourceLifecycle;
+  execution?: import("./execution.ts").ExecutionPort;
   reminderClock?: import("./reminders.ts").ReminderClock;
   /** Local opt-in when there is no managed configuration. */
   timelineTools?: boolean;

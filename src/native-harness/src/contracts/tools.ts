@@ -21,6 +21,7 @@ export interface ToolRegistration extends ToolDefinition {
 
 /** Supplied with `session/create` and `session/open`. */
 export interface ToolCatalogInput {
+  /** Reserved names include shell, edit, shell_job and read_tool_result. */
   catalog: ToolRegistration[];
   /** Runtime entries enabled from the start. */
   enabled?: string[];
@@ -50,16 +51,25 @@ export interface ToolOutcome {
   reference?: ResultReference;
 }
 
-/** An opaque handle to bytes held by the process that produced them. Bound by
+/** An opaque handle to bytes held by the producer. Bound by
  * the harness to the producing session, channel and invocation. The producer
  * owns retention and declares it here. */
 export interface ResultReference {
+  /** Set by the harness from the producer. Legacy absence means host. */
+  source?: "harness" | "host";
   resultId: string;
   bytes: number;
-  /** `temporary` results can expire (`expiresAt`, UTC) and do not survive the
-   * producer's restart unless it says `durable`. */
+  /** Durable results survive restart. Both kinds can expire at expiresAt (UTC). */
   retention: "temporary" | "durable";
   expiresAt?: string;
+}
+
+/** Harness output survives restarts until expiry. Paths are disclosed only in
+ * shell-enabled views and never accepted as scoped read IDs. */
+export interface HarnessResultReference extends ResultReference {
+  source: "harness";
+  retention: "durable";
+  expiresAt: string;
 }
 
 export type ToolInvocationState = "requested" | "waiting_for_approval" | "started"
@@ -142,3 +152,28 @@ export interface FunctionExecutor {
 
 /** Adjustable defaults (BUSINESS_RULES.md). */
 export interface ToolLimits { inlineBytes: number; previewBytes: number; readBytes: number }
+
+/** Decision 0048. Preserve the latest bounded shell preview or result page
+ * in full. Assembly includes these alongside web and MCP in the explicit
+ * inference read list, which replaces the default list. */
+export interface ShellResultToolDefinition extends ToolDefinition {
+  name: "shell" | "read_tool_result";
+  keepLatestWhole: true;
+}
+
+/** Channel-scoped read_tool_result input. The host callback remains byte-based. */
+export interface ReadToolResultArgs {
+  result_id: string;
+  /** Zero-based byte offset, or one-based starting line with a literal pattern. */
+  offset?: number;
+  /** Byte budget subject to the per-read limit. */
+  length?: number;
+  pattern?: string;
+  ignoreCase?: boolean;
+}
+
+/** Literal matches in file order. Resume at next_offset when more matches exist. */
+export interface ResultMatches {
+  matches: { line: number; text: string }[];
+  next_offset?: number;
+}

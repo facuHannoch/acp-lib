@@ -58,6 +58,8 @@ export interface StorageIdentity {
 
 /** No implicit create-on-open or overwrite. Location is configured on the adapter. */
 export interface StorageOpenOptions {
+  /** Bind before recovery on executable open only. Omission preserves the local workspace. */
+  cwd?: string;
   mode: "create" | "open";
   identity: StorageIdentity;
   /** Install before recovery. All takes and routine wake checks share this
@@ -89,7 +91,7 @@ export interface StoredSession {
   sessionId: string;
   /** Storage contract/data format revision, distinct from RPC and archive versions.
    * Revision 5 stores model calls and script reservations. Formats 2–4 upgrade on open. */
-  formatVersion: 6 | 7 | 8 | 9 | 10;
+  formatVersion: 6 | 7 | 8 | 9 | 10 | 11;
   createdAt: string;
   lifecycle: SessionLifecycle;
   /** The key supplied at create. Immutable; open never rewrites it. */
@@ -329,6 +331,8 @@ export interface SessionStorage extends ModelCallStore, ReminderStorage, Timelin
   unreferencedAttachments(readyBefore: string): StorageResult<import("./attachments.ts").AttachmentMetadata[]>;
   reclaimAttachment(id: string, readyBefore: string): StorageResult<boolean>;
   readSession(): StorageResult<StoredSession>;
+  /** Machine-local binding, omitted from exports. Absent on unbound sessions. */
+  readonly cwd?: string;
   readExecution(): StorageResult<Pick<StorageSnapshot, "revision" | "session" | "channels" | "turns" | "items">>;
   readReadyChannels(intake?: IntakeLimit): StorageResult<{ lifecycle: SessionLifecycle; channels: string[] }>;
   readRevokedTools(): StorageResult<string[]>;
