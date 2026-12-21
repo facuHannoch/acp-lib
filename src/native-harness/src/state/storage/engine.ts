@@ -113,9 +113,9 @@ export function referencesCompatible(tables: Tables, config?: ManagedConfig): bo
 }
 
 export class Fail extends Error {
-  constructor(readonly code: StorageErrorCode, message: string) { super(message); }
+  constructor(readonly code: Exclude<StorageErrorCode, "input_too_large">, message: string) { super(message); }
 }
-const fail = (code: StorageErrorCode, message: string): never => { throw new Fail(code, message); };
+const fail = (code: Exclude<StorageErrorCode, "input_too_large">, message: string): never => { throw new Fail(code, message); };
 export function failure<T>(error: unknown): StorageResult<T> {
   return { ok: false, error: error instanceof Fail ? { code: error.code, message: error.message }
     : { code: "storage_failure", message: String(error) } };

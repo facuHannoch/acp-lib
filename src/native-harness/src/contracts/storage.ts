@@ -33,11 +33,9 @@ export type StorageErrorCode =
   | "serialization_error" | "storage_failure" | "transfer_limit" | "invalid_cursor" | "unsupported_image" | "attachment_unavailable";
 
 /** A failed mutation leaves no partial domain changes. Do not retry blindly. */
-export interface StorageError {
-  code: StorageErrorCode; message: string;
-  /** Encoded text counts supplied together for input_too_large. */
-  maxBytes?: number; actualBytes?: number;
-}
+export type StorageError =
+  | { code: Exclude<StorageErrorCode, "input_too_large">; message: string }
+  | { code: "input_too_large"; message: string; maxBytes: number; actualBytes: number };
 
 /** A success returns only after commit and names the storage revision that
  * includes it (the current revision for reads and no-op calls). A failure
