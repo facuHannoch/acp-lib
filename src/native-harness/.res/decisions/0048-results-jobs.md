@@ -35,5 +35,7 @@ is confirmed. Resume unblocks pending notices and leaves terminal jobs alone.
 ## Compatibility
 
 Legacy references without source route to host. Durable results can expire.
+Assembly binds a session-local HarnessResultStore for streamed writes and
+byte-range reads. Only shell-enabled views expose the returned path.
 Host byte callbacks and channel notices retain their wire shapes. Existing
 sessions need no job records.

@@ -89,6 +89,8 @@ export interface PersistentSessionOptions {
   /** Session-owned resources can outlive a turn. */
   resources?: import("./execution.ts").ResourceLifecycle;
   execution?: import("./execution.ts").ExecutionPort;
+  /** Harness-produced output only. Host references always go to FunctionExecutor. */
+  results?: import("./tools.ts").HarnessResultStore;
   reminderClock?: import("./reminders.ts").ReminderClock;
   /** Local opt-in when there is no managed configuration. */
   timelineTools?: boolean;

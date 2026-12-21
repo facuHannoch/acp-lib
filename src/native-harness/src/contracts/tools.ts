@@ -177,3 +177,12 @@ export interface ResultMatches {
   matches: { line: number; text: string }[];
   next_offset?: number;
 }
+
+/** Decision 0048. Bound to one session by trusted assembly. The caller supplies
+ * channel and invocation from committed evidence, never from model arguments.
+ * Reading uses byte offsets. A file path is for shell-enabled views only. */
+export interface HarnessResultStore {
+  write(owner: { channel: string; invocationId: string }, output: Uint8Array | AsyncIterable<Uint8Array>, signal: AbortSignal):
+    Promise<{ reference: HarnessResultReference; path: string }>;
+  read(request: ResultRead, signal: AbortSignal): Promise<ResultPage>;
+}
