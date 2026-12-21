@@ -1,3 +1,6 @@
+// Import the file, not the package name: Bun replaces a bare "undici" import with a stub
+// whose Client.request does nothing, and a runtime package.json lookup fails in compiled binaries.
+import * as undici from "undici/index.js";
 import { Socket, isIP } from "node:net";
 import { checkServerIdentity } from "node:tls";
 export type ServiceEgress =
@@ -30,7 +33,6 @@ export function fixedServiceTransport(origin: string, egress: ServiceEgress, fix
       throw new ServiceTransportError("Service request routing refused");
     if (egress.mode === "unavailable") throw new ServiceTransportError("Service egress unavailable");
     signal.throwIfAborted();
-    const undici: typeof import("undici") = await import(new URL("index.js", import.meta.resolve("undici/package.json")).href);
     const tls = (url: URL) => ({
       rejectUnauthorized: true, ca: fixtureCa,
       checkServerIdentity: (_: string, peer: Parameters<typeof checkServerIdentity>[1]) =>

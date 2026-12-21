@@ -1,3 +1,6 @@
+// Import the file, not the package name: Bun replaces a bare "undici" import with a stub
+// whose Client.request does nothing, and a runtime package.json lookup fails in compiled binaries.
+import * as undici from "undici/index.js";
 import type { ModelAttempt } from "../../contracts/model-execution.ts";
 import type { InferenceRelayGrant } from "../../contracts/protocol.ts";
 import { openAICompatibleAttempt } from "./openrouter-stream.ts";
@@ -59,9 +62,6 @@ export function inferenceRelayAttempt(model: string, authority: RelayAuthority,
     }) as const;
     if (captured.revoked) { yield refusalEvent("native_grant_revoked"); return; }
     if (isExpired()) { yield expired; return; }
-    // Bun's package-name shim can use global, proxy-aware fetch. An explicit
-    // unshimmed dispatcher sends this request only to the validated origin.
-    const undici: typeof import("undici") = await import(new URL("index.js", import.meta.resolve("undici/package.json")).href);
     const dispatcher = new undici.Agent({ connect: { rejectUnauthorized: true } });
     let closing: Promise<void> | undefined;
     const close = () => closing ??= dispatcher.destroy().catch(() => {});

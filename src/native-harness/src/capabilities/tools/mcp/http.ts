@@ -1,3 +1,6 @@
+// Import the file, not the package name: Bun replaces a bare "undici" import with a stub
+// whose Client.request does nothing, and a runtime package.json lookup fails in compiled binaries.
+import * as undici from "undici/index.js";
 import { connectMcp, supportedMcpVersions } from "./client.ts";
 
 const receiveLimit = 256 * 1024;
@@ -7,8 +10,6 @@ export function connectMcpHttps(name: string, endpoint: string, headers: Record<
   deadlineMs?: number, secrets?: readonly string[], fixtureCa?: string) {
   return connectMcp(name, async () => {
     const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
-    // The Bun package-name shim delegates back to proxy-aware Bun fetch.
-    const undici: typeof import("undici") = await import(new URL("index.js", import.meta.resolve("undici/package.json")).href);
     const dispatcher = new undici.Agent({ headersTimeout: 0, bodyTimeout: 0,
       connect: { rejectUnauthorized: true, ...(fixtureCa === undefined ? {} : { ca: fixtureCa }) } });
     const send: Fetch = async (input, init) => {

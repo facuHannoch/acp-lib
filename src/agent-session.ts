@@ -4614,6 +4614,37 @@ function sameJsonValue(left: unknown, right: JsonValue): boolean {
   }
 }
 
+const TOOL_FAILURE_TEXT_LIMIT = 512;
+
+/** The failing tool's own reason: `code: message` from a `{ ok: false }` result, else its first text. */
+function toolFailureText(rawOutput: unknown, content: unknown): string | undefined {
+  const clip = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return undefined;
+    return trimmed.length > TOOL_FAILURE_TEXT_LIMIT ? `${trimmed.slice(0, TOOL_FAILURE_TEXT_LIMIT)}…` : trimmed;
+  };
+  let value = rawOutput;
+  if (typeof rawOutput === "string") {
+    try { value = JSON.parse(rawOutput); } catch { return clip(rawOutput); }
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const { code, message } = value as { code?: unknown; message?: unknown };
+    if (typeof code === "string" && /^[a-z][a-z0-9_.-]{0,63}$/i.test(code)) {
+      return clip(typeof message === "string" && message.trim() ? `${code}: ${message}` : code);
+    }
+  }
+  if (Array.isArray(content)) {
+    for (const entry of content) {
+      const inner = (entry as { content?: { type?: unknown; text?: unknown } } | null)?.content;
+      if (inner?.type === "text" && typeof inner.text === "string") {
+        const text = clip(inner.text);
+        if (text) return text;
+      }
+    }
+  }
+  return undefined;
+}
+
 function runtimeRecordFromActivity(
   agentSessionId: AgentSessionId,
   agentConversationId: AgentConversationId,
@@ -4668,7 +4699,7 @@ function runtimeRecordFromActivity(
       ...(event.title || event.toolKind ? { name: event.title ?? event.toolKind } : {}),
       ...(event.rawInput === undefined ? {} : { input: toPersistenceJsonValue(event.rawInput) }),
       ...(output === undefined ? {} : { output }),
-      ...(state === "failed" ? { error: `tool call ended with status ${event.status}` } : {}),
+      ...(state === "failed" ? { error: toolFailureText(event.rawOutput, event.content) ?? `tool call ended with status ${event.status}` } : {}),
       metadata: JSON.stringify({ providerStatus: event.status, toolKind: event.toolKind }),
     };
   }
