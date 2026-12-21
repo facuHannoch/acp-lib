@@ -141,3 +141,40 @@ test("host callbacks cannot claim harness ownership and legacy references suppor
   for (const name of ["shell", "edit", "shell_job", "read_tool_result"])
     expect(() => parseCatalog({ catalog: [{ name }] }, [])).toThrow("already used");
 });
+
+test("escaped byte pages reconstruct output and matching lines resume without duplicates", async () => {
+  const root = mkdtempSync(join(tmpdir(), "result-pages-"));
+  const store = createResultStore(root, "s");
+  try {
+    const text = ('x"\\\t\u0001𝒜\r\n' + 'no\n').repeat(1600);
+    const { reference } = await store.write(owner, Buffer.from(text), signal);
+    const view = { timeline: [{ channelId: owner.channel, turnId: 1, message: { role: "tool", callId: "produce", outcome: { reference } } }] } as StorageSnapshot;
+    const page = async (args: object) => {
+      const value = await readResult({ view, results: store, executor: undefined, channel: owner.channel, limits: TOOL_LIMITS, signal,
+        arguments: JSON.stringify({ result_id: reference.resultId, ...args }) });
+      expect(value.outcome.status).toBe("succeeded");
+      expect(Buffer.byteLength(value.content)).toBeLessThanOrEqual(TOOL_LIMITS.readBytes);
+      return JSON.parse(value.content);
+    };
+    let full = "";
+    while (Buffer.byteLength(full) < reference.bytes) {
+      const result = await page({ offset: Buffer.byteLength(full) });
+      expect(result.text.length).toBeGreaterThan(0);
+      full += result.text;
+      expect(result.next_offset).toBe(result.eof ? undefined : Buffer.byteLength(full));
+    }
+    expect(full).toBe(text);
+    const numbers: number[] = [];
+    let offset = 1;
+    do {
+      const result = await page({ pattern: "𝒜", offset });
+      for (const match of result.matches) {
+        expect(match.text).toBe('x"\\\t\u0001𝒜');
+        numbers.push(match.line);
+      }
+      if (result.next_offset !== undefined) expect(result.next_offset).toBeGreaterThan(offset);
+      offset = result.next_offset;
+    } while (offset !== undefined);
+    expect(numbers).toEqual(Array.from({ length: 1600 }, (_, i) => i * 2 + 1));
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
+});
