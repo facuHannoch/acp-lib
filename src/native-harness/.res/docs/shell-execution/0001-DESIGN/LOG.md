@@ -255,3 +255,33 @@ directory sync after the edit rename.
   in config-policy. Both passed unchanged on targeted rerun.
 - Root acp-client `bun test --timeout 30000 ./test/native/{workspace,functions,context-budget,host}.test.ts`
   passed 49 tests.
+
+## 2026-12-21 15:15 (UTC-3) · cod2 · M5 stdio startup timing
+
+Measured 5faf208a in a temporary instrumented copy. Each sample starts a
+fresh stdio harness with a separate temporary SQLite home and the scripted
+echo fixture. Timed only the client call to `session/create` after initialize,
+alternating which case went first. The test helper sets a **2,000 ms** RPC
+deadline (`test/helpers/stdio.ts`), independent of Bun's test timeout. The
+measurement copy used 15 seconds to observe slow replies without censoring.
+
+| Local workload | Samples per case | No cwd, median ms (range) | Bound cwd, median ms (range) |
+| --- | ---: | ---: | ---: |
+| Sequential, no local typechecks | 6 | 1,209 (619–1,687) | 1,014 (785–1,628) |
+| Sequential during both typechecks | 6 | 680 (635–1,413) | 1,099 (582–1,809) |
+| Two concurrent series, separate homes | 12 | 622 (398–1,086) | 1,096 (384–1,806) |
+
+None of the 48 creates hit 2 seconds, so these runs cannot establish that the
+earlier timeouts were load-only. In `state/storage/sqlite.ts`, executing
+SCHEMA and installReadIndexes in publish, before workspace binding, accounted
+for a median 78% of unbound and 74% of bound request time. The remainder of
+adapter.open after publication, which includes binding and recovery, had a
+measurable cost (median 18 ms unbound and 75 ms bound). The fresh result store
+including sweep took 0.49 ms and 0.46 ms respectively. Bound shellJobs setup
+including the empty journal scan took 0.90 ms median, 8.03 ms maximum.
+These measurements cover create, not reopen with a populated journal.
+
+In a temporary diagnostic variant, grouping SCHEMA and installReadIndexes
+in one transaction with synchronous=FULL retained reduced sequential create
+medians to 326 ms unbound and 334 ms bound (six each). This suggests a
+follow-up for SQLite startup. No production code or test deadlines changed.
