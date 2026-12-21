@@ -33,6 +33,8 @@ Open-time sizing depends on the stored path when a caller omits cwd. Let
 storage resolve an optional intake factory against the effective binding
 under ownership before recovery. A separate pre-open read could race another
 owner. Command-only assembly needs just the run method of the same port.
+The runner awaits asynchronous output consumers so slow storage applies
+backpressure instead of accumulating the whole output in memory.
 
 ## Compatibility
 

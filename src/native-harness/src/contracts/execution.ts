@@ -25,8 +25,8 @@ export interface RunRequest {
   background: boolean;
   timeoutMs?: number;
   signal: AbortSignal;
-  /** Drain both streams through settlement, including during cancellation. */
-  output(stream: "stdout" | "stderr", bytes: Uint8Array): void;
+  /** Drain both streams through settlement. Await writes to bound queued output. */
+  output(stream: "stdout" | "stderr", bytes: Uint8Array): void | Promise<void>;
 }
 
 /** Nonzero exit is a command outcome. Report uncertain cleanup explicitly. */
