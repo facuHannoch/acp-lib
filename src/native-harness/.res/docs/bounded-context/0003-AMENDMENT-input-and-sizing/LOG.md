@@ -180,3 +180,23 @@ their static tools; custom callers get open-known tools only.
   rerun passed all 205 tests in 21 files, including boundaries, storage,
   workspace, reminders, MCP and web. Hub stdio fixture passed (49 checks).
   Harness and root typechecks and diff checks passed. Awaiting M2 review.
+
+## 2026-12-21 14:30 (UTC-3) · cod1 · M3 admission, frames and queue
+
+- Rebased onto 9f7268bc. 66167138 keeps kernel intake aligned with legacy
+  recovery for supplied storage without openLimits while deriving history and
+  policy bounds. fe4557b9 requires both counts in the 0045 storage error.
+- 107a0557 and 1102e32d carry IDs and positions in taken events and enforce
+  encoded text admission after retry lookup. Both adapters cover escaped
+  mixed text, multibyte text, notices, duplicate receipts and atomic refusal.
+- 8d64b923 returns both counts through RPC and local HTTP. Reconcile reserves
+  space for receipts before adding parts. The queue allows a draining frame
+  plus one MiB of queued JSON. CLI and web use encoded sizes. Reminder and
+  timeline fields retain their own raw limits.
+- AC2, harness AC3 and AC10 checked. Real stdio covered 16 inputs at the
+  limit, omitted parts, paged content and repeated open. The SQLite image
+  fixture accepted a 200 KiB log with registered images. FFmpeg and FFprobe
+  were unavailable so the conditional real vision test skipped its body.
+- 180 tests passed across 18 files including boundaries. The three web-chat
+  tests also passed after adding HTTP size assertions. Harness and root
+  typechecks and diff checks passed. Awaiting M3 review.
