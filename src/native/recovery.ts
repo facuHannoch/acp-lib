@@ -8,6 +8,32 @@ import type { ResponseMessage } from "../types.ts";
 import { codeOf } from "./errors.ts";
 import { HarnessClientError, type HarnessClient, type ItemStatus, type PendingChannelChange, type StoredMessage, type TurnStatus } from "../native-harness/src/client.ts";
 
+/** Resolve all omitted mixed inputs from one backwards walk of channel
+ * history. Pending or withdrawn items without a timeline entry keep their
+ * receipt and omitted marker until content becomes visible. */
+export async function reconcileWithContent(client: HarnessClient, params: Parameters<HarnessClient["reconcileChannel"]>[0], signal?: AbortSignal) {
+  const page = await client.reconcileChannel(params);
+  signal?.throwIfAborted();
+  const missing = new Map(page.items.filter(item => item.omitted && item.turnId).map(item => [item.id, item]));
+  let cursor: string | undefined;
+  while (missing.size) {
+    const history = await client.request("channel/messages", cursor ? { channel: params.channel, cursor } : { channel: params.channel }, signal);
+    for (const message of history.messages) {
+      if (!message.itemId) continue;
+      const item = missing.get(message.itemId);
+      if (!item) continue;
+      if ("parts" in message && message.parts) {
+        item.parts = message.parts;
+        delete item.omitted;
+      }
+      missing.delete(item.id);
+    }
+    if (!history.next) break;
+    cursor = history.next;
+  }
+  return page;
+}
+
 export async function recoverChannel(
   client: HarnessClient, channel: string, itemIds: readonly string[], trackedTurns: readonly string[], options: { signal?: AbortSignal; atObservation?: () => void } = {},
 ) {
@@ -19,8 +45,7 @@ export async function recoverChannel(
   const tracked = new Set(trackedTurns);
   if (observation.channel.activeTurn) tracked.add(observation.channel.activeTurn.turnId);
   for (let offset = 0; offset < itemIds.length; offset += 100) {
-    const page = await client.reconcileChannel({ channel, itemIds: itemIds.slice(offset, offset + 100) });
-    signal?.throwIfAborted();
+    const page = await reconcileWithContent(client, { channel, itemIds: itemIds.slice(offset, offset + 100) }, signal);
     items.push(...page.items);
     for (const item of page.items) if (item.turnId) tracked.add(item.turnId);
   }

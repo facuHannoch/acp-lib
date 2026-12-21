@@ -1,5 +1,25 @@
 import { HarnessClientError } from "../native-harness/src/client.ts";
 
+/** A definitive refusal before the harness saved a message. Counts refer to
+ * UTF-8 bytes after JSON encoding, including quotes and escapes. */
+export class NativeInputTooLargeError extends HarnessClientError {
+  declare readonly code: "input_too_large";
+  declare readonly maxBytes: number;
+  declare readonly actualBytes: number;
+  constructor(maxBytes: number, actualBytes: number) {
+    super("input_too_large", `Native input is ${actualBytes} encoded bytes. The limit is ${maxBytes} bytes. Shorten the message or send the content as a file attachment.`,
+      undefined, maxBytes, actualBytes);
+    this.name = "NativeInputTooLargeError";
+  }
+}
+
+export function submissionError(error: unknown) {
+  if (error instanceof HarnessClientError && error.code === "input_too_large"
+    && error.maxBytes !== undefined && error.actualBytes !== undefined)
+    return new NativeInputTooLargeError(error.maxBytes, error.actualBytes);
+  return error;
+}
+
 export type HarnessUnavailableCode = "not_running" | "failed" | "stopped" | "open_timeout" | "start_failed" | "reopen_failed";
 
 /** The harness cannot currently be used. The code identifies which lifecycle condition prevented it. */

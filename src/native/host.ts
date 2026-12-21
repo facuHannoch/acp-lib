@@ -42,13 +42,13 @@ import {
   type ToolInvocation,
   WORKER_APPROVAL_SERVE,
 } from "../native-harness/src/client.ts";
-import { commitChannelCatchUp, openOrCreate, readCompleteMessage, recoverChannel, recoverStoppedReplies } from "./recovery.ts";
+import { commitChannelCatchUp, openOrCreate, readCompleteMessage, reconcileWithContent, recoverChannel, recoverStoppedReplies } from "./recovery.ts";
 import { createNativeFunctionHost, type NativeFunctionHost } from "./functions.ts";
 import { noopLogger, type Logger } from "../logger.ts";
 import type { ChannelDesire, ChannelPersistence, PendingChange } from "../persistence/channels.ts";
 import { createMemoryHostRecords, fileHasPendingChannelChanges, submissionRecords, type NativeHostRecords, type Submission } from "./records.ts";
 import { channelStore, NativeChannelChanges, type ChannelChangeOutcome } from "./channel-changes.ts";
-import { ambiguous, codeOf, HarnessIncompatibleError, HarnessUnavailableError, terminalStartupError } from "./errors.ts";
+import { ambiguous, codeOf, submissionError, HarnessIncompatibleError, HarnessUnavailableError, terminalStartupError } from "./errors.ts";
 
 export { HarnessIncompatibleError, HarnessUnavailableError } from "./errors.ts";
 export type { ChannelChangeOutcome } from "./channel-changes.ts";
@@ -856,7 +856,7 @@ export class NativeHarnessHost {
       // was already told the host stopped or failed.
       if (error instanceof HarnessUnavailableError) return;
       this.records.settleSubmission(id);
-      settle((waiter) => waiter.reject(error));
+      settle((waiter) => waiter.reject(submissionError(error)));
     }
   }
 
@@ -951,7 +951,7 @@ export class NativeHarnessHost {
     try { await this.#workerDelivery?.flush(); }
     catch (error) { this.#log.warn("native_worker_delivery_failed", { error: String(error) }); }
   }
-  reconcileChannel(params: Parameters<HarnessClient["reconcileChannel"]>[0]) { return this.#client().reconcileChannel(params); }
+  reconcileChannel(params: Parameters<HarnessClient["reconcileChannel"]>[0]) { return reconcileWithContent(this.#client(), params); }
   modelCalls(params: Parameters<HarnessClient["modelCalls"]>[0] = {}, signal?: AbortSignal) { return this.#client().modelCalls(params, signal); }
   conversationMessages(params: Parameters<HarnessClient["channelMessages"]>[0]) { return this.#client().channelMessages(params); }
   /** Commit each page atomically with its position. On failure the caller's

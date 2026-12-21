@@ -270,6 +270,7 @@ export { ADAPTERS, buildSpawnCommand, isNativeAdapter } from "./adapters.ts";
 export type { Adapter, AdapterPreset, AgentAdapter, NativeAdapter } from "./adapters.ts";
 export { HarnessIncompatibleError, HarnessUnavailableError, NativeHarnessHost } from "./native/host.ts";
 export type { InspectorStatus } from "./native-harness/src/client.ts";
+export { NativeInputTooLargeError } from "./native/errors.ts";
 export type { HarnessUnavailableCode } from "./native/errors.ts";
 export type { ChannelChangeOutcome, NativeApprovalRequest, NativeApprovalResponder, NativeHarnessHostConfig, NativeHostState } from "./native/host.ts";
 export { NativeTurnError } from "./native/controller.ts";
