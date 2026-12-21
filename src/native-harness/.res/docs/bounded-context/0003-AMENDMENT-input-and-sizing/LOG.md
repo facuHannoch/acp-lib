@@ -226,3 +226,62 @@ their static tools; custom callers get open-known tools only.
   Rerunning the 21 files with --timeout 20000 passed all 128 tests, including
   boundaries and shell, with that test at 1.86 seconds. Diff checks passed.
   Awaiting M4 review. Consumer error and omitted reconciliation parts remain M5.
+
+## 2026-12-21 14:55 (UTC-3) · cod1 · M5 acp-client and live local verification
+
+- Based on 61f80f3a. 577ea0ef preserves input_tokens when open headroom is
+  zero or removing newly taken inputs still leaves an oversized request.
+  The 2,976-token Hub fixture and 12 session intake tests passed together.
+- Remaining commits rebased onto 84076b6e after shell M4.
+  f965e7fe exposes NativeInputTooLargeError with both counts. Reconciliation
+  and recovery page backwards through channel/messages once per batch to
+  fill omitted parts. Items without a turn retain the marker until visible.
+- AC1 and AC3 ran over real acp-client stdio. One request carried a 200 KiB
+  log and every Hub fixture tool under a 128,000-token scripted window.
+  Sixteen near-limit inputs, eight with mixed parts, retained order across
+  events, reconciliation, paged history and process reopen. FFmpeg and
+  FFprobe were unavailable. The live vision fixture skipped its body.
+  Automatic approval review rejected downloading
+  external binaries for the conditional image-decoding test. SQLite covered
+  the 200 KiB text with registered image attachments in M3.
+- Local live check through the acp-client native host and inspector used
+  OpenRouter deepseek/deepseek-v4.1-flash, a 128,000-token window, 2,048
+  reserved output tokens, 1,024 margin and 124,928 input tokens. The synthetic
+  204,800-byte log produced one request of 210,062 bytes. At 4 bytes/token
+  the inspector estimated 52,516 input tokens. Reported usage.inputTokens
+  was 32,172. The successful follow-up froze 6 bytes/token, the upper clamp
+  on 210,062 / 32,172, with 212,950 request bytes and 35,492 estimated tokens.
+  The initial estimate was about 63% above usage, a conservative estimate
+  on this log. Observed 6.53 bytes/token suggests revisiting MAX_BYTES_PER_TOKEN
+  with more samples. The cap remains 6.
+  Captures were checked for the credential. No keys or payloads are logged.
+- Hub acceptance remains pending approval to push and release this build.
+  The coordinator requested the local live check in the meantime. A checked
+  patch for README, BUSINESS_RULES and WORK was sent separately for integration.
+- Known M4 limitation per review. The resumed-turn guard detects a successful
+  follow-up after rejection. A process crash during the follow-up can leave
+  no success marker and allow one more follow-up after resume.
+
+## 2026-12-21 15:19 (UTC-3) · cod1 · M5 closeout
+
+- The root run of bun test --timeout 20000 started before the shell M4
+  rebase. Across 290 files, 2,549 passed, 3 skipped and 13 failed. a2cba55c
+  corrects the stale byte bound on 10,000-record checkpoint history to use
+  four bytes/token against the 13,312-token input allowance. All 13 cases
+  were rerun on the combined base. Eleven passed together, and the cold
+  reminder wake passed individually after a session/create timeout.
+- The remaining failure, Exa HTTPS CONNECT in service-egress.test.ts,
+  reproduced in isolation against a clean archive of 84076b6e. It is a
+  pre-existing setTypeOfService EBADF in Undici 7.29.0 on Bun 1.4.5.
+- After rebase both root and harness typechecks passed. The focused suite
+  covered acp-client, storage recovery, provider overflow, shell and edit.
+  126 passed and one attachment recovery case timed out on session/create.
+  Its entire file passed 7/7 on rerun, subject to the image-tool limitations
+  above. Diff checks and git apply --check on the coordinator patch passed.
+- Known reconciliation cost. Item receipts have no timeline position.
+  If an omitted item with a turn is absent from channel/messages, the
+  backwards lookup can visit every page. It stops when all matching IDs
+  have been encountered, even when a matched message lacks parts. A future
+  position on receipts could bound this without hiding older inputs.
+- Coordinator owns the README, BUSINESS_RULES and WORK updates in
+  cod1-m5-docs-84076b6e.patch. Hub acceptance remains pending release.
