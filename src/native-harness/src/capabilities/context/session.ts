@@ -80,9 +80,13 @@ export function createSessionContext(storage: InferenceStorageReads, sessionId: 
         // Open sized history to exactly the remaining tokens at the minimum
         // ratio. Late tools and previous exchanges must not shrink this budget.
         const budget = Math.floor(limits.maxReadBytes / MIN_BYTES_PER_TOKEN);
+        const taken = new Set(takenItemIds);
+        const other = required.filter(row => !row.itemId || !taken.has(row.itemId));
+        if (!budget || measure(buildContext(other, instructions, turn)).estimatedInputTokens > requiredBudget.inputBudgetTokens)
+          return overflow(failure);
         const fixed = measure([]).estimatedInputTokens;
         for (const row of required) {
-          if (!row.itemId || !takenItemIds.includes(row.itemId)) continue;
+          if (!row.itemId || !taken.has(row.itemId)) continue;
           const estimatedTokens = measure([renderContextEntry(row)]).estimatedInputTokens - fixed;
           if (estimatedTokens > budget) return overflow({ limit: "input", itemId: row.itemId, estimatedTokens, budget });
         }

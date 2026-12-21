@@ -196,3 +196,20 @@ for (const configured of [false, true]) test(`one oversized input is consumed wi
     expect(await ask(session, { ...input, text: "next" })).toBe("done");
   } finally { session.stop("done"); }
 });
+
+for (const late of [false, true]) test(`fixed offer overflow preserves input_tokens for a tiny prompt (late: ${late})`, async () => {
+  const settings = config(12000);
+  settings.model.contextBudget = { contextWindowTokens: 12000, outputReserveTokens: 8000 };
+  const tools = [tool("large", 16000)];
+  const options = { systemPrompt: "test", config: settings, staticTools: late ? [] : tools };
+  if (!late) expect(sessionOpenLimits(options).maxReadBytes).toBe(0);
+  const session = createSession({ ...options, configureTurn: () => ({ tools, model: async () => answer, executeTool: async () => "unused" }) });
+  try {
+    session.start();
+    const ended = turnsEnd(session);
+    expect(session.agent.send({ ...input, text: "Check the catalog." }).accepted).toBe(true);
+    expect((await ended.done).at(-1)?.event).toMatchObject({ error: "context_limit",
+      contextFailure: { limit: "input_tokens", budget: { inputBudgetTokens: 2976 } } });
+    expect(session.snapshot().modelCalls).toEqual([]);
+  } finally { session.stop("done"); }
+});
