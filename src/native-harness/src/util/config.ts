@@ -64,8 +64,8 @@ export function validateManagedConfig(input: unknown, legacy = false): ManagedCo
   const imageInput = model.imageInput === undefined ? {} : { imageInput: model.imageInput as boolean };
   let selectedModel: ManagedConfig["model"];
   if (model.protocol === "scripted") {
-    keys(model, ["protocol", "script", "imageInput"], "config.model");
-    selectedModel = { protocol: "scripted", script: name(model.script, "config.model.script"), ...imageInput };
+    keys(model, ["protocol", "script", "imageInput", "contextBudget"], "config.model");
+    selectedModel = { protocol: "scripted", script: name(model.script, "config.model.script"), ...imageInput, ...modelContextBudget(model.contextBudget) };
   } else if (model.protocol === "openrouter") {
     keys(model, ["protocol", "model", "apiKeyEnv", "imageInput", "contextBudget"], "config.model");
     const reference = model.apiKeyEnv === undefined ? "OPENROUTER_API_KEY" : name(model.apiKeyEnv, "config.model.apiKeyEnv");

@@ -18,7 +18,10 @@ test("explicit model sizing config validates reserves, byte ceilings and the sup
     { ...profile, maxRequestBytes: 64 * 1024 * 1024 + 1 }, { ...profile, contextWindowTokens: 10.1 },
     { ...profile, estimationMarginTokens: -1 }, { ...profile, extra: true }, null,
   ]) expect(() => validateManagedConfig({ ...base, model: { ...base.model, contextBudget } })).toThrow("config.model.contextBudget");
-  expect(() => validateManagedConfig({ ...base, model: { protocol: "scripted", script: "x", contextBudget: profile } })).toThrow("config.model.contextBudget");
+  const scripted = { protocol: "scripted" as const, script: "x", contextBudget: profile };
+  expect(validateManagedConfig({ ...base, model: scripted }).model).toEqual(scripted);
+  expect(() => validateManagedConfig({ ...base, model: { ...scripted, contextBudget: { contextWindowTokens: 3072 } } }))
+    .toThrow("config.model.contextBudget");
 });
 
 test("OpenRouter accounts for image tokens separately and bounds encoded bytes before reading image data", async () => {

@@ -163,7 +163,9 @@ for (const kind of ["memory", "sqlite"] as const) test(`${kind}: missing stored 
 
 test("stdio managed sessions use active config until reopen and preserve saved config after invalid sidecar", async () => {
   const home = mkdtempSync(join(tmpdir(), "harness-managed-config-")), id = "managed";
-  const config = validateManagedConfig({ ...value, model: { protocol: "scripted", script: new URL("./fixtures/echo-scenario.jsonl", import.meta.url).pathname } });
+  const contextBudget = { contextWindowTokens: 128_000, maxOutputTokens: 512, outputReserveTokens: 4096, estimationMarginTokens: 1024, maxRequestBytes: 500_000 };
+  const config = validateManagedConfig({ ...value, model: { protocol: "scripted", contextBudget,
+    script: new URL("./fixtures/echo-scenario.jsonl", import.meta.url).pathname } });
   const sidecar = managedSessionPaths(id, home).config;
   const { mkdirSync } = await import("node:fs"); mkdirSync(managedSessionPaths(id, home).directory);
   writeFileSync(sidecar, JSON.stringify(config));
@@ -189,7 +191,8 @@ test("stdio managed sessions use active config until reopen and preserve saved c
   try {
     await restored.client.initialize(); await restored.client.openSession({ sessionId: id });
     const { decodeSessionFile } = await import("../src/state/storage/session-file.ts");
-    expect((decodeSessionFile(await restored.client.exportArchive(), 268435456) as any).config.system).toBe("changed");
+    expect(decodeSessionFile(await restored.client.exportArchive(), 268435456))
+      .toMatchObject({ config: { system: "changed", model: config.model } });
   } finally { await restored.close(); rmSync(home, { recursive: true, force: true }); }
 }, 20000);
 
