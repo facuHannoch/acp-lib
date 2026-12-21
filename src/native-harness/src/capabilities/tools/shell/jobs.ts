@@ -46,6 +46,9 @@ export function shellJobs(records: NonNullable<SessionStorage["workspaceRecords"
   if (!existing.ok) throw new Error(existing.error.message);
   for (const value of existing.value) remember(JSON.parse(value));
 
+  // Startup channel changes can resume a checkpoint before start(). Only
+  // records inherited from the previous owner are candidates for recovery.
+  const unfinished = [...jobs.values()].filter(job => job.state !== "terminal");
   let retry: ReturnType<typeof setTimeout> | undefined;
   function later() {
     if (retry || stopped) return;
@@ -84,7 +87,6 @@ export function shellJobs(records: NonNullable<SessionStorage["workspaceRecords"
   function start() {
     if (started || stopped) return;
     started = true;
-    const unfinished = [...jobs.values()].filter(job => job.state !== "terminal");
     flush();
     recovering = Promise.all(unfinished.map(recover)).then(() => {});
     void recovering.catch(() => { /* The durable unfinished row survives for recovery. */ });
@@ -105,6 +107,7 @@ export function shellJobs(records: NonNullable<SessionStorage["workspaceRecords"
     signal.addEventListener("abort", interrupt, { once: true });
     let writer: Awaited<ReturnType<NonNullable<HarnessResultStore["begin"]>>> | undefined;
     let launched = false;
+    let attempted: Job | undefined;
     try {
       writer = await results.begin!({ channel: owner.channel, invocationId: owner.turnId + ":" + owner.callId });
       if (abort.signal.aborted || blocked(owner.channel)) {
@@ -114,6 +117,7 @@ export function shellJobs(records: NonNullable<SessionStorage["workspaceRecords"
       }
       const job: Job = { ...owner, id, command: args.command, cwd: args.cwd, state: "launching", output: writer.reference, path: writer.path };
       commit(job);
+      attempted = job;
       const run = await runner.run({ ...args, ...invocation(job), background: true, signal: abort.signal,
         output: (_stream, chunk) => writer!.append(chunk) });
       if (!run.ok) {
@@ -140,7 +144,10 @@ export function shellJobs(records: NonNullable<SessionStorage["workspaceRecords"
       abort.abort();
       if (!launched) {
         await writer?.close().catch(() => {});
-        settle(!jobs.has(id));
+        if (attempted) {
+          try { finish(attempted, { status: "uncertain" }); } catch { /* Leave the launch record for recovery. */ }
+        }
+        settle(!attempted);
       }
       return failed("execution_uncertain", "Background job could not be recorded or launched reliably. Do not repeat blindly.");
     } finally { signal.removeEventListener("abort", interrupt); }
