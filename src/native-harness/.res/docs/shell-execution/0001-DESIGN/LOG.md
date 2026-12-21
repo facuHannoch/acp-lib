@@ -148,3 +148,21 @@ After rebasing on 2dbc274d, both typechecks passed. The M1 commands above
 passed 147 harness tests including boundaries and 36 acp-client tests
 including stdio workspace create and reopen. Rebasing again on f741fb65
 changed only the input-sizing spec and log. git diff --check passed.
+
+## 2026-12-21 14:17 (UTC-3) · cod2 · M2 local draft
+
+On 48951ef4, added the session-bound result store contract to 0048 before
+implementation. Output streams to private files with seven-day expiry and
+cleanup on restart. Reads check committed ownership and route by producer.
+Literal line search uses bounded byte reads for either source. The scoped
+reader is exempt, offered with shell or catalog, and sets keepLatestWhole.
+Updated the strict catalog expectation for that exemption.
+
+- Both projects passed `bun run typecheck`.
+- Harness `bun test --timeout 30000 ./test/{result-store,tools-catalog,tools-protocol,config-policy,boundaries,model-stream-adapter,development-cli,workspace-protocol}.test.ts` passed 64 tests.
+  After adding a pagination case, `bun test test/result-store.test.ts`
+  passed all four fixture tests including escaped multibyte reconstruction.
+- acp-client `bun test --timeout 30000 ./test/native/{functions,function-host}.test.ts`
+  passed 17 tests.
+- Pending cod1 M2 integration, rebase and verification of the full latest
+  page in the next model request.
