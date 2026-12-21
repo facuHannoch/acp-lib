@@ -118,3 +118,24 @@ applied, including M3 split into kernel, storage and interface commits.
   passed (13 tests), including structuredClone and byte-identical bodies and
   captures for OpenRouter and compatible requests. Typecheck and diff checks
   passed. Awaiting review before dependent changes.
+
+## 2026-12-21 14:04 (UTC-3) · cod1 · M1 estimate and scripted budget
+
+- After 11625d3b approval, 30eeaefd switched Chat Completions text sizing
+  to ceil(bytes / ratio), stripped keepLatestWhole from provider tools and
+  returned input usage only from the committed attempt. The body and capture
+  checks include shell and read_tool_result on both provider paths.
+- c4d80474 validates scripted profiles like other managed profiles. The stdio
+  test verifies saved config after sidecar removal, reopen and export.
+- e2909113 uses the same estimator for the legacy and explicit budgets, with
+  scripted-fixture as the scripted sizing ID. The open binds one model and
+  shares calibration across its channels. Missing or zero input usage and
+  image requests leave the ratio unchanged. Diagnostics show the frozen
+  ratio separately from the captured provider request.
+- AC7 and AC9 checks passed. 83 focused tests across 14 harness files,
+  including boundaries, calibration, preflight, retry, context, inspector
+  and config. The acp-client Hub fixture passed over real stdio (49 checks).
+  The catalog fits the legacy window now. A smaller profile exercises
+  input_tokens and checks the exact quarter-byte estimate rounded up.
+  bun run typecheck passed in native-harness and the repository root.
+  Legacy failure details remain for M4. Awaiting review before M2.
