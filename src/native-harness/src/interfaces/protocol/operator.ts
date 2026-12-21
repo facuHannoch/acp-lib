@@ -1,3 +1,4 @@
+import type { ItemStatus } from "../../contracts/protocol.ts";
 import { attachmentView } from "../../contracts/attachments.ts";
 import { timelineMessageId as messageId } from "../../util/timeline-text.ts";
 import { messagePosition } from "../../util/message-position.ts";
@@ -66,14 +67,26 @@ export function operatorRead(session: PersistentSession, method: string, p: Reco
     const tracked = cursor ? undefined : readValue(storage.readTracked(channel!, inputIds, turns)).value;
     const page = readValue(storage.readTimeline({ kind: "replies", channel, turnIds: turns, direction: "newer", throughRevision: revision,
       exclusiveSeq: cursor ? sequence(cursor[4]) : undefined, limit: 50 })).value;
-    const items = tracked?.items.map(item => ({ id: item.itemId, channel: item.channelId, kind: item.kind, sender: item.senderId, ...(item.externalSource === undefined ? {} : { externalSource: item.externalSource }),
-      milestone: item.milestone, ...(item.parts ? { parts: attachmentView(item.parts, storage.readManagedAttachment, { ownerChannel: channel! }) } : {}), ...(item.policy ? { policy: item.policy } : {}), ...(item.turnId !== undefined ? { turnId: String(item.turnId) } : {}) })) ?? [];
+    const items: (ItemStatus & { omitted?: true })[] = tracked?.items.map(item => ({ id: item.itemId, channel: item.channelId, kind: item.kind, sender: item.senderId, ...(item.externalSource === undefined ? {} : { externalSource: item.externalSource }),
+      milestone: item.milestone, ...(item.parts ? { omitted: true as const } : {}), ...(item.policy ? { policy: item.policy } : {}), ...(item.turnId !== undefined ? { turnId: String(item.turnId) } : {}) })) ?? [];
     const foundTurns = tracked?.turns.map(turnStatus) ?? [];
     const result = { revision, items, turns: foundTurns, unknownItemIds: inputIds.filter(id => !items.some(item => item.id === id)),
       unknownTurnIds: cursor ? [] : turns.map(String).filter(id => !foundTurns.some(turn => turn.turnId === id)),
       replies: page.entries.map(entry => ({ messageId: messageId(entry), turnId: String(entry.turnId), position: position(entry) })),
       ...(page.more ? { next: encode([scope, method, channel, revision, page.entries.at(-1)!.seq, turns.map(String)]) } : {}) };
-    if (Buffer.byteLength(JSON.stringify(result)) > budget) throw new OperatorFault("transfer_limit", "Tracked view exceeds the response budget");
+    // Reserve all identities and pagination data before spending space on parts.
+    let remaining = budget - Buffer.byteLength(JSON.stringify(result));
+    if (remaining < 0) throw new OperatorFault("transfer_limit", "Tracked view exceeds the response budget");
+    for (const [index, item] of items.entries()) {
+      const parts = tracked?.items[index]?.parts;
+      if (!parts) continue;
+      const view = attachmentView(parts, storage.readManagedAttachment, { ownerChannel: channel! });
+      const extra = Buffer.byteLength(JSON.stringify({ parts: view })) - Buffer.byteLength('{"omitted":true}');
+      if (extra > remaining) continue;
+      remaining -= extra;
+      delete item.omitted;
+      item.parts = view;
+    }
     return result;
   }
   const limit = p.limit === undefined ? 50 : sequence(p.limit);

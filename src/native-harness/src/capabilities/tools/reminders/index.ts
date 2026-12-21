@@ -1,6 +1,6 @@
 import type { ToolDefinition } from "../../../contracts/loop.ts";
 import type { AgentReminderSchedule, RoutineSchedule, RoutineDeliveryOptions } from "../../../contracts/reminders.ts";
-import { SESSION_INPUT_MAX_BYTES } from "../../../contracts/input-limits.ts";
+import { REMINDER_TEXT_MAX_BYTES } from "../../../contracts/input-limits.ts";
 import { REMINDER_LIMITS, reminderInstant } from "../../../util/reminder-schedule.ts";
 import type { ReminderStorage } from "../../../contracts/storage.ts";
 import type { ReminderChannelEvent } from "../../../contracts/reminders.ts";
@@ -21,7 +21,7 @@ export const reminderDefinitions: ToolDefinition[] = [
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const allowed = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).every(key => keys.includes(key));
-const text = (value: unknown): value is string => typeof value === "string" && !!value.trim() && Buffer.byteLength(value) <= SESSION_INPUT_MAX_BYTES;
+const text = (value: unknown): value is string => typeof value === "string" && !!value.trim() && Buffer.byteLength(value) <= REMINDER_TEXT_MAX_BYTES;
 
 export const guardedReminderDefinitions: ToolDefinition[] = reminderDefinitions.map(tool => tool.name !== "schedule_reminder" ? tool : {
   ...tool, description: "Schedule a reminder or routine in the current channel. Cron uses five numeric fields and requires both day fields to match.",

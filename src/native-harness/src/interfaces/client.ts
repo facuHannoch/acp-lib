@@ -20,7 +20,8 @@ export type ResultReader = (read: ResultRead) => Promise<ResultPage> | ResultPag
 type Calls = Methods & DurableMethods;
 
 export class HarnessClientError extends Error {
-  constructor(public readonly code: string, message: string, public readonly expectedOffset?: number) { super(message); this.name = "HarnessClientError"; }
+  constructor(public readonly code: string, message: string, public readonly expectedOffset?: number,
+    public readonly maxBytes?: number, public readonly actualBytes?: number) { super(message); this.name = "HarnessClientError"; }
 }
 
 /**
@@ -54,7 +55,8 @@ export class HarnessClient {
         if (message.id === null) return;
         const waiting = this.waiting.get(message.id);
         if (!waiting) return;
-        if ("error" in message) waiting.reject(new HarnessClientError(message.error.data.code, message.error.message, message.error.data.expectedOffset));
+        if ("error" in message) waiting.reject(new HarnessClientError(message.error.data.code, message.error.message, message.error.data.expectedOffset,
+          message.error.data.maxBytes, message.error.data.actualBytes));
         else waiting.resolve(message.result);
       }
     });

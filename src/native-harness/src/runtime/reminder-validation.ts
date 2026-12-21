@@ -1,7 +1,7 @@
 import type { ReminderSchedule, RoutineDeliveryOptions } from "../contracts/reminders.ts";
 import { reminderInstant } from "../util/reminder-schedule.ts";
 import type { ReminderChange, ReminderListParams } from "../contracts/reminders.ts";
-import { SESSION_INPUT_MAX_BYTES } from "../contracts/input-limits.ts";
+import { REMINDER_TEXT_MAX_BYTES } from "../contracts/input-limits.ts";
 
 export class ReminderShapeError extends Error {}
 
@@ -17,7 +17,7 @@ function keys(value: Record<string, unknown>, allowed: readonly string[]) {
 }
 
 function text(value: unknown, field: string): string {
-  if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value) > SESSION_INPUT_MAX_BYTES) return bad(field);
+  if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value) > REMINDER_TEXT_MAX_BYTES) return bad(field);
   return value;
 }
 

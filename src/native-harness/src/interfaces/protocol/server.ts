@@ -1,3 +1,4 @@
+import type { SendResult } from "../../contracts/agent.ts";
 import { statSync } from "node:fs";
 import { isWorkspacePath } from "../../util/workspace.ts";
 import type { InspectorStatus } from "../../contracts/inspector.ts";
@@ -32,7 +33,11 @@ import type { InputPart } from "../../contracts/attachments.ts";
 import { ATTACHMENT_LIMITS } from "../../contracts/attachments.ts";
 
 class Fault extends Error {
-  constructor(readonly tag: string, message: string, readonly rpc = -32602, readonly expectedOffset?: number) { super(message); }
+  constructor(readonly tag: string, message: string, readonly rpc = -32602, readonly details?: { expectedOffset?: number; maxBytes?: number; actualBytes?: number }) { super(message); }
+}
+function admissionFault(result: Extract<SendResult, { accepted: false }>) {
+  const details = result.code === "input_too_large" ? { maxBytes: result.maxBytes, actualBytes: result.actualBytes } : undefined;
+  return new Fault(result.code === "invalid_input" ? "invalid_params" : result.code, result.error, -32602, details);
 }
 /** Thrown by a session factory to report a typed storage or lifecycle refusal. */
 export class SessionOpenError extends Error {
@@ -409,7 +414,7 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
       if (!current) throw new Fault("invalid_state", "Open a session first");
       const session = current.session;
       const result = session.agent.notifyExternal({ channelId: channel, itemId: id, text: content, source, policyNames });
-      if (!result.accepted) throw new Fault(result.code === "invalid_input" ? "invalid_params" : result.code, result.error);
+      if (!result.accepted) throw admissionFault(result);
       const saved = session.operatorReads
         ? readValue(session.operatorReads.readTracked(channel, [id], [])).value.items[0]
         : session.snapshot().items.find(item => item.itemId === id);
@@ -581,7 +586,7 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
     // refused. It never waits for inference; the outcome arrives as events.
     const result = session.agent.send({ channelId: channel, participantId: sender, itemId: id, ...(item.policy == null ? {} : { policy: text(item.policy) }),
       text: parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n"), ...(mixed ? { parts } : {}) });
-    if (!result.accepted) throw new Fault(result.code === "invalid_input" ? "invalid_params" : result.code, result.error);
+    if (!result.accepted) throw admissionFault(result);
     const saved = session.operatorReads
       ? readValue(session.operatorReads.readTracked(channel, [id], [])).value.items[0]
       : session.snapshot().items.find(value => value.itemId === id);
@@ -601,11 +606,11 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
       } catch (error) {
         const fault = error instanceof FrameLimit ? new Fault("transfer_limit", error.message)
           : error instanceof ReminderShapeError || error instanceof AttachmentInputError ? new Fault(error instanceof AttachmentInputError ? error.code : "invalid_params", error.message)
-          : error instanceof UploadError ? new Fault(error.code, error.message, -32602, error.expectedOffset)
+          : error instanceof UploadError ? new Fault(error.code, error.message, -32602, { expectedOffset: error.expectedOffset })
           : error instanceof AttachmentReadError || error instanceof AttachmentServiceError ? new Fault(error.code, error.message)
           : error instanceof TransferFault || error instanceof SessionFileError || error instanceof OperatorFault || error instanceof ChannelChangeFault || error instanceof ToolFault ? new Fault(error.code, error.message) : error;
         return { jsonrpc: "2.0", id, error: { code: fault instanceof Fault ? fault.rpc : -32603,
-          message: String(fault), data: { code: fault instanceof Fault ? fault.tag : "internal_error", ...(fault instanceof Fault && fault.expectedOffset !== undefined ? { expectedOffset: fault.expectedOffset } : {}) } } };
+          message: String(fault), data: { code: fault instanceof Fault ? fault.tag : "internal_error", ...(fault instanceof Fault ? fault.details : {}) } } };
       }
     },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },

@@ -95,7 +95,7 @@ test("real stdio vision negotiates per session and sends active images through a
       const model = { protocol: "openrouter" as const, model: "fixture", apiKeyEnv: "OPENROUTER_API_KEY" };
       const policies = { open: { fallback: "allow" as const, tools: {} } };
       const plainOpen = await plain.client.createSession({ sessionId: "plain", participants: [], channels: {}, channelChanges: [{ channel: "a", changeId: "a" }], config: { version: 1, system: "test", model, defaultPolicy: "open", policies } });
-      const visionOpen = await vision.client.createSession({ sessionId: "vision", participants: [], channels: {}, channelChanges: [{ channel: "a", changeId: "a" }], config: { version: 1, system: "test", model: { ...model, imageInput: true }, defaultPolicy: "open", policies } });
+      const visionOpen = await vision.client.createSession({ sessionId: "vision", participants: [], channels: {}, channelChanges: [{ channel: "a", changeId: "a" }], config: { version: 1, system: "test", model: { ...model, imageInput: true, contextBudget: { contextWindowTokens: 200000 } }, defaultPolicy: "open", policies } });
       expect(plainOpen.imageInput).toBeUndefined(); expect(visionOpen.imageInput).toBe(true);
       const upload = async (client: typeof vision.client) => {
         const begun = await client.beginAttachment({ channel: "a", filename: "image.png", mediaType: "image/png", bytes: image.length, sha256 });
@@ -108,7 +108,7 @@ test("real stdio vision negotiates per session and sends active images through a
       await expect(plain.client.push({ channel: "a", item: { id: "no", kind: "user_message", sender: "human", content: [{ type: "attachment", id: plainId }] } })).rejects.toMatchObject({ code: "unsupported_image" });
       let ended = 0;
       vision.client.onChannelEvent(({ event }) => { if (event.type === "turn_ended") ended++; });
-      const item = { id: "vision-item", kind: "user_message" as const, sender: "human", content: [{ type: "text" as const, text: "before" }, { type: "attachment" as const, id: imageId }, { type: "text" as const, text: "after" }] };
+      const item = { id: "vision-item", kind: "user_message" as const, sender: "human", content: [{ type: "text" as const, text: "x".repeat(200 * 1024) }, { type: "attachment" as const, id: imageId }, { type: "text" as const, text: "after" }] };
       expect((await vision.client.push({ channel: "a", item })).accepted).toBe(true);
       const until = async (predicate: () => boolean) => { const deadline = Date.now() + 10000; while (!predicate() && Date.now() < deadline) await Bun.sleep(20); expect(predicate()).toBe(true); };
       await until(() => ended >= 1);

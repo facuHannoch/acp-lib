@@ -1,4 +1,4 @@
-import { SESSION_INPUT_MAX_BYTES } from "../../contracts/input-limits.ts";
+import { MAX_INPUT_ENCODED_BYTES } from "../../contracts/input-limits.ts";
 import { networkInterfaces } from "node:os";
 import type { createManagedAttachmentService } from "../../capabilities/attachments/service.ts";
 
@@ -6,7 +6,7 @@ import type { createManagedAttachmentService } from "../../capabilities/attachme
 export function serveWebChat(handleChannel: (request: Request) => Promise<Response>, port = 3001, token: string = crypto.randomUUID(),
   options: { attachments?: ReturnType<typeof createManagedAttachmentService>; ensureChannel?: (id: string) => void } = {}) {
   const page = Bun.file(new URL("./index.html", import.meta.url)).text().then(
-    html => html.replace("__SESSION_INPUT_MAX_BYTES__", String(SESSION_INPUT_MAX_BYTES)),
+    html => html.replace("__MAX_INPUT_ENCODED_BYTES__", String(MAX_INPUT_ENCODED_BYTES)),
   );
   const server = Bun.serve({
     hostname: "0.0.0.0", port, development: false, idleTimeout: 0, maxRequestBodySize: 1024 * 1024,

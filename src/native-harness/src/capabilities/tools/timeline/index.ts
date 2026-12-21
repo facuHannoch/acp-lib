@@ -1,4 +1,4 @@
-import { SESSION_INPUT_MAX_BYTES } from "../../../contracts/input-limits.ts";
+import { TIMELINE_FIELD_MAX_BYTES } from "../../../contracts/input-limits.ts";
 import type { TimelineRetrievalReads } from "../../../contracts/storage.ts";
 import type { TimelineSearch, TimelineWindow } from "../../../contracts/timeline-retrieval.ts";
 import type { ToolDefinition } from "../../../contracts/loop.ts";
@@ -28,7 +28,7 @@ export function timelineArgumentsProblem(name: string, args: unknown): string | 
   if (problem) return problem;
   const value = args as Record<string, unknown>;
   for (const [key, field] of Object.entries(value)) {
-    if (typeof field === "string" && (!field.trim() || Buffer.byteLength(field) > (key === "cursor" ? 32768 : key === "query" ? 1024 : SESSION_INPUT_MAX_BYTES))) return `Invalid ${key}`;
+    if (typeof field === "string" && (!field.trim() || Buffer.byteLength(field) > (key === "cursor" ? 32768 : key === "query" ? 1024 : TIMELINE_FIELD_MAX_BYTES))) return `Invalid ${key}`;
   }
   if (name === search && !timelineQuery(args as TimelineSearch)) return "Query requires searchable words within timeline limits";
   return undefined;

@@ -10,7 +10,7 @@ export class LiveQueue {
   private idle: (() => void)[] = [];
   private dropped = new Set<string>();
   constructor(private readonly write: (message: unknown) => Promise<void>, private readonly fail: (error: unknown) => void, private readonly limit = MAX_FRAME_BYTES) {}
-  private size(message: unknown) { return new TextEncoder().encode(JSON.stringify(message)).length + 1; }
+  private size(message: unknown) { return new TextEncoder().encode(JSON.stringify(message)).length; }
   private push(message: any) {
     const bytes = this.size(message);
     if (this.bytes + bytes > this.limit) throw new Error("Protocol live queue exceeds buffer limit");
@@ -45,7 +45,9 @@ export class LiveQueue {
       try {
         while (this.queue.length) {
           const item = this.queue.shift()!;
-          await this.write(item.message); this.bytes -= item.bytes;
+          // The writer owns one frame. Charge only the backlog to this queue.
+          this.bytes -= item.bytes;
+          await this.write(item.message);
         }
       } catch (error) { this.failed = error; this.fail(error); }
       finally { this.running = false; for (const resolve of this.idle.splice(0)) resolve(); }

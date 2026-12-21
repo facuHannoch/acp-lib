@@ -6,7 +6,7 @@ test("a slow consumer drops deltas with one gap and keeps completion in order", 
   const queue = new LiveQueue(async value => { sent.push(value); if (first) { first = false; await new Promise<void>(resolve => { release = resolve; }); } }, () => {}, 800);
   queue.send(message({ type: "text_delta", turnId: "1", messageId: "m", text: "a".repeat(200) }));
   queue.send(message({ type: "text_delta", turnId: "1", messageId: "m", text: "b".repeat(200) }));
-  queue.send(message({ type: "text_delta", turnId: "1", messageId: "m", text: "c".repeat(300) }));
+  queue.send(message({ type: "text_delta", turnId: "1", messageId: "m", text: "c".repeat(600) }));
   queue.send(message({ type: "text_delta", turnId: "1", messageId: "m", text: "d" }));
   release(); await queue.flush();
   queue.send(message({ type: "message_completed", turnId: "1", messageId: "m", reference: true })); await queue.flush();
@@ -15,6 +15,7 @@ test("a slow consumer drops deltas with one gap and keeps completion in order", 
 });
 test("a fully blocked queue refuses nondroppable events", () => {
   const queue = new LiveQueue(() => new Promise<void>(() => {}), () => {}, 350);
+  queue.send(message({ type: "text_delta", turnId: "1", messageId: "m", text: "a".repeat(200) }));
   queue.send(message({ type: "text_delta", turnId: "1", messageId: "m", text: "a".repeat(200) }));
   expect(() => queue.send(message({ type: "turn_ended", turnId: "2", outcome: "completed", error: "b".repeat(200) }))).toThrow("queue");
 });
@@ -28,6 +29,17 @@ test("a nondroppable overflow fails stdio and stops the session", async () => {
   const input = new ReadableStream<Uint8Array>({ start() {} });
   const running = serveProtocolStdio(endpoint, input, () => new Promise<void>(() => {}));
   const large = message({ type: "turn_ended", turnId: "1", outcome: "failed", error: "x".repeat(700_000) });
-  publish(large); publish(large);
+  publish(large); publish(large); publish(large);
   await expect(running).rejects.toThrow("queue"); expect(stopped).toBe(true);
+});
+
+test("one full frame drains while another full frame waits", async () => {
+  const sent: unknown[] = [];
+  const queue = new LiveQueue(async value => { sent.push(value); }, () => {});
+  const frame = message({ type: "message_completed", text: "" });
+  const full = message({ type: "message_completed", text: "x".repeat(1024 * 1024 - Buffer.byteLength(JSON.stringify(frame))) });
+  queue.send(full);
+  queue.send(full);
+  await queue.flush();
+  expect(sent).toEqual([full, full]);
 });

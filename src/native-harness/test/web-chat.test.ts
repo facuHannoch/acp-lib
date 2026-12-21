@@ -1,3 +1,4 @@
+import { MAX_INPUT_ENCODED_BYTES as maxBytes } from "../src/contracts/input-limits.ts";
 import { expect, test } from "bun:test";
 import { serveWebChat } from "../src/interfaces/web-chat/server.ts";
 import { createChannelHandler } from "../src/interfaces/protocol/local.ts";
@@ -25,6 +26,13 @@ test("LAN chat uses the same agent, requires pairing and delivers notice-started
     expect((await fetch(`${base}/events?channelId=bob`)).status).toBe(401);
     expect((await fetch(`${base}/state?token=test-pairing`)).status).toBe(404);
     expect((await fetch(`${base}/messages`, { method: "POST", headers: { Authorization: "Bearer test-pairing", Origin: "http://elsewhere" }, body: "{}" })).status).toBe(403);
+    expect(html).toContain(`const inputMaxBytes = ${maxBytes};`);
+    const text = '"'.repeat(maxBytes / 2);
+    const refused = await fetch(`${base}/messages`, { method: "POST", headers: { Authorization: "Bearer test-pairing", Origin: base },
+      body: JSON.stringify({ channelId: "bob", participantId: "bob", text }) });
+    const sizes = { code: "input_too_large", maxBytes, actualBytes: maxBytes + 2 };
+    expect(await refused.json()).toMatchObject(sizes);
+    expect(agent.notify({ channelId: "bob", fromChannelId: "alice", text })).toMatchObject(sizes);
     const events = await fetch(`${base}/events?channelId=bob&token=test-pairing`);
     const stream = events.body!.getReader(); reader = stream;
     expect(new TextDecoder().decode((await stream.read()).value)).toContain("event: ready");

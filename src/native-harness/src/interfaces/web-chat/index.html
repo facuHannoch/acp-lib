@@ -72,7 +72,7 @@
       source.close(); status('Connection lost. Use the startup pairing link and press Connect to reconnect.');
     };
   };
-  const inputMaxBytes = __SESSION_INPUT_MAX_BYTES__;
+  const inputMaxBytes = __MAX_INPUT_ENCODED_BYTES__;
   async function post(path, body) {
     const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body) });
     const result = await response.json().catch(() => ({}));
@@ -126,8 +126,8 @@
     event.preventDefault(); const text = $('text').value.trim(), files = [...$('files').files];
     if (!connected || (!text && !files.length)) return;
     if (files.length > 8) { add('Error', 'Attach at most 8 files', 'error'); return; }
-    if (new TextEncoder().encode(text).length > inputMaxBytes) {
-      add('Error', 'Input exceeds the ' + inputMaxBytes + '-byte UTF-8 limit', 'error');
+    if (new TextEncoder().encode(JSON.stringify(text)).length > inputMaxBytes) {
+      add('Error', 'Input exceeds the ' + inputMaxBytes + '-byte encoded text limit. Send larger content as a file attachment.', 'error');
       return;
     }
     const submittedGeneration = generation, channel = channelId, participant = participantId;

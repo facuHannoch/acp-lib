@@ -6,9 +6,6 @@ export const MAX_INPUT_ENCODED_BYTES = 256 * 1024;
 export const REMINDER_TEXT_MAX_BYTES = 8 * 1024;
 export const TIMELINE_FIELD_MAX_BYTES = 8 * 1024;
 
-/** @deprecated Transitional bound for legacy callers until their M2/M3 migration. */
-export const SESSION_INPUT_MAX_BYTES = 8 * 1024;
-
 /** Fixed at executable open. Take the oldest pending item even if over the
  * raw UTF-8 allowance, then stop before either limit would be exceeded. */
 export interface IntakeLimit {
