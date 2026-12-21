@@ -20,7 +20,8 @@ symlinks before checking and writing. Shell commands can access arbitrary
 paths and receive no path policy check.
 
 Validate availability and arguments before one approval. Include the exact
-command and resolved directory for shell, the outside marker for file operations
+command, resolved directory, background flag and effective timeout for shell
+(null for no per-call deadline), the outside marker for file operations
 and the same bounded unified diff for edit as in its result (16 KiB maximum,
 flag clipping). Recheck before dispatch. A stale edit fails without writing.
 Preserve the invocation and paired result rules of 0021.

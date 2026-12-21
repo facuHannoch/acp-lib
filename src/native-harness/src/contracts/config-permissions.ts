@@ -69,6 +69,9 @@ export interface ApprovalRequest {
   /** Exact shell command and effective absolute working directory. */
   command?: string;
   cwd?: string;
+  /** Shell execution lifetime. A null timeout means no per-call deadline. */
+  background?: boolean;
+  timeoutMs?: number | null;
   /** Determined after symlink resolution for path-checked operations. */
   outsideWorkspace?: boolean;
   /** Unified edit preview, at most 16 KiB. */
