@@ -32,11 +32,15 @@ test("without a host, shell offers the exempt reader and persisted output surviv
     let args: Record<string, unknown> | undefined;
     const offers: string[][] = [];
     const seen: string[] = [];
-    const session = createSession({ config, systemPrompt: config.system, storage, results, staticTools: [fixture],
+    const session = createSession({ config, systemPrompt: config.system, storage, results,
+      execution: { async run(request) {
+        await request.output("stdout", Buffer.from(contents));
+        return { ok: true, settled: Promise.resolve({ status: "exited", exitCode: 0 }) };
+      } },
       configureTurn(turn) {
         let first = true;
         return {
-          tools: [fixture],
+          tools: [],
           async model(messages, tools) {
             const last = messages.at(-1);
             if (last?.role === "tool") seen.push(last.content);
@@ -45,15 +49,9 @@ test("without a host, shell offers the exempt reader and persisted output surviv
             first = false;
             return { role: "assistant", content: null, calls: [args
               ? { name: "read_tool_result", id: "read", arguments: JSON.stringify(args) }
-              : { name: "shell", id: "produce", arguments: "{}" }] };
+              : { name: "shell", id: "produce", arguments: JSON.stringify({ command: "fixture" }) }] };
           },
-          async executeTool(call, signal) {
-            const saved = await results.write({ channel: turn.channelId, invocationId: `${turn.turnId}:${call.id}` },
-              Buffer.from(contents), signal!);
-            resultId = saved.reference.resultId;
-            path = saved.path;
-            return { content: JSON.stringify({ result_id: resultId, path, preview: contents.slice(0, 3000) }), outcome: { status: "succeeded", reference: saved.reference } };
-          },
+          async executeTool() { throw new Error("unexpected generic dispatch"); },
         };
       },
     });
@@ -81,7 +79,9 @@ test("without a host, shell offers the exempt reader and persisted output surviv
   };
   let rig = open("create");
   try {
-    await rig.run("a");
+    const produced = await rig.run("a");
+    resultId = produced.result_id;
+    path = produced.path;
     expect(rig.offers[0]).toEqual(["shell", "read_tool_result"]);
     expect(readToolResultDefinition.keepLatestWhole).toBe(true);
     expect(readFileSync(path, "utf8")).toBe(contents);

@@ -1,3 +1,5 @@
+import { bashRunner } from "./runtime/execution/bash.ts";
+import { shellDefinition } from "./capabilities/tools/shell/index.ts";
 import { createResultStore } from "./capabilities/tools/runtime/result-store.ts";
 import { createInspection } from "./interfaces/inspector/state.ts";
 import { inspectorProjection, managedInspector } from "./interfaces/inspector/managed.ts";
@@ -178,9 +180,11 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
       try { relayGrant = resolveInferenceRelayGrant(config.model, inferenceRelayGrant); }
       catch (error) { return error instanceof Error ? error.message : "Inference relay grant is invalid"; }
     } : undefined;
-    const openLimits = sessionOpenLimits({ systemPrompt: config.system, config, catalog, staticTools: BUILTINS },
-      openWebDefinitions(config, webEgress));
-    const opened = adapter.open({ mode, cwd, intake: openLimits, identity: { sessionId, compatibilityKey }, config, requiredScriptDigest: script?.modelDigest, checkExecution });
+    let openLimits: ReturnType<typeof sessionOpenLimits> | undefined;
+    const intake = (workspace?: string) => openLimits = sessionOpenLimits({
+      systemPrompt: config.system, config, catalog, staticTools: workspace ? [...BUILTINS, shellDefinition(workspace)] : BUILTINS,
+    }, openWebDefinitions(config, webEgress));
+    const opened = adapter.open({ mode, cwd, intake, identity: { sessionId, compatibilityKey }, config, requiredScriptDigest: script?.modelDigest, checkExecution });
     if (!opened.ok) {
       const code = opened.error.code;
       throw new SessionOpenError(code === "not_found" || code === "already_exists" || code === "owner_conflict" || code === "incompatible" || code === "invalid_config" ? code : "storage_failure", opened.error.message);
@@ -229,7 +233,8 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
         ...(config.limits?.unattendedTurns === undefined ? reminderDefinitions : guardedReminderDefinitions),
         ...(config.timelineTools ? timelineDefinitions : []), ...(catalog?.catalog ?? []),
         ...(webTools?.map(tool => tool.definition) ?? []), ...[...(mcp?.bindings.values() ?? [])].map(tool => tool.definition)];
-      if (catalog || webTools?.length || mcp?.bindings.size) definitions.push(readToolResultDefinition);
+      if (storage.cwd) definitions.push(shellDefinition(storage.cwd));
+      if (storage.cwd || catalog || webTools?.length || mcp?.bindings.size) definitions.push(readToolResultDefinition);
       const inspection = project ? createInspection(config.system, definitions.map(({ name, description, parameters }) =>
         ({ name, description, parameters })), storage, paths ? "sqlite" : "memory",
         turnId => session.tools?.invocations(turnId) ?? [], unavailable, project) : undefined;
@@ -246,7 +251,7 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
       }
       if (execution.value) results = createResultStore(join(paths?.directory ?? dirname(noSidecar), "results"), sessionId);
       const session = createSession({
-        results,
+        results, execution: storage.cwd && execution.value ? bashRunner(config, environment) : undefined,
         ...(script && options.reminderTime !== undefined && Number.isSafeInteger(options.reminderTime)
           ? { reminderClock: { ...wallReminderClock, now: () => options.reminderTime! } } : {}),
         ...(options.requests || inspection ? { captureContext: capture => {

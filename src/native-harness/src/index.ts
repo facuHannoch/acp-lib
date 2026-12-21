@@ -1,4 +1,5 @@
 import { LEGACY_INTAKE_LIMITS } from "./contracts/input-limits.ts";
+import { prepareShell, runShell, shellDefinition, shellRefusal } from "./capabilities/tools/shell/index.ts";
 import { isCompatibleModel, type ManagedConfig } from "./contracts/config-permissions.ts";
 import { isWebTool } from "./capabilities/tools/web/definitions.ts";
 import { guardedReminderDefinitions, executeReminderTool, isReminderTool, reminderAction, reminderDefinitions } from "./capabilities/tools/reminders/index.ts";
@@ -128,8 +129,13 @@ export function createSession(options: SessionOptions): PersistentSession {
   if (!identity.ok) throw new Error(identity.error.message);
   const modelConfig = owner.value?.model;
   const contextBudget = modelConfig?.contextBudget;
+  const shell = store.cwd && options.execution && options.results ? {
+    cwd: store.cwd, runner: options.execution, results: options.results, definition: shellDefinition(store.cwd),
+  } : undefined;
+  const localTools = shell ? [shell.definition] : [];
   const sessionLimits = openLimits ? { ...openLimits }
-    : { ...sessionOpenLimits({ ...options, config: owner.value }, web), ...LEGACY_INTAKE_LIMITS };
+    : { ...sessionOpenLimits({ ...options, config: owner.value,
+    staticTools: [...options.staticTools ?? [], ...localTools] }, web), ...LEGACY_INTAKE_LIMITS };
   const sizing = sessionRequestSizing(...sizingArguments(modelConfig), id => {
     const attachment = store.readManagedAttachment?.(id);
     return attachment?.ok ? attachment.value?.metadata : undefined;
@@ -177,7 +183,7 @@ export function createSession(options: SessionOptions): PersistentSession {
     const services = options.configureTurn(turn, notice => agent.notify({ ...notice, fromChannelId: turn.channelId, sourceTurnId: turn.turnId }));
     // Continuation depends on the prior exchange even if a tool disconnected
     // or policy changed after its call. Use definitions before availability filtering.
-    const keepLatestWhole = [...services.tools, ...web, ...[...(options.mcpTools?.values() ?? [])].map(tool => tool.definition),
+    const keepLatestWhole = [...services.tools, ...localTools, ...web, ...[...(options.mcpTools?.values() ?? [])].map(tool => tool.definition),
       ...(catalog?.entries ?? []), readToolResultDefinition].filter(tool => tool.keepLatestWhole).map(tool => tool.name);
     const policySnapshot = () => {
       const read = store.readInferencePolicies(turn.turnId, sessionLimits);
@@ -192,7 +198,7 @@ export function createSession(options: SessionOptions): PersistentSession {
      * freezes it, so a retry of the request offers the same list. */
     const offer = (policies: readonly string[]): { tools: ToolDefinition[]; fixedToolCount?: number } => {
       const allowed = <T extends ToolDefinition>(tools: readonly T[]) => tools.filter(tool => toolDecision(config, policies, tool.name) !== "deny");
-      const builtins = allowed([...services.tools.filter(customTool), notifyChannelDefinition, ...sessionReminderDefinitions, ...web,
+      const builtins = allowed([...services.tools.filter(tool => customTool(tool) && tool.name !== "shell"), ...localTools, notifyChannelDefinition, ...sessionReminderDefinitions, ...web,
         ...[...(options.mcpTools?.values() ?? [])].filter(tool => tool.available()).map(tool => tool.definition),
         ...((owner.value === undefined ? options.timelineTools : config.timelineTools) ? timelineDefinitions : [])]);
       const available = catalog?.offered() ?? { fixed: [], changeable: [] };
@@ -217,6 +223,8 @@ export function createSession(options: SessionOptions): PersistentSession {
       append,
       dispatchTool(call, execute) {
         const registration = catalog?.get(call.name), reader = call.name === READ_TOOL_RESULT;
+        const shellCall = call.name === "shell";
+        const prepared = shellCall && shell ? prepareShell(shell.cwd, call.arguments) : undefined;
         const retrieval = isTimelineTool(call.name), reminder = isReminderTool(call.name), webName = isWebTool(call.name);
         const mcpName = call.name.startsWith("mcp__"), mcp = options.mcpTools?.get(call.name);
         const web = options.webTools?.find(value => value.definition.name === call.name);
@@ -225,11 +233,14 @@ export function createSession(options: SessionOptions): PersistentSession {
         let policies: readonly string[];
         return dispatchWithPolicy({ channel: turn.channelId, turnId: turn.turnId, call,
           signal: port.signal, suspension: port.suspensionSignal, approvals, beforeDispatch: options.beforeToolDispatch,
+          approval: prepared && "args" in prepared ? { command: prepared.args.command, cwd: prepared.args.cwd } : undefined,
           decide: () => toolDecision(config, policies = policySnapshot(), call.name),
           // Catalog tools and the reader must have been offered by this request,
           // still be available, and carry arguments their definition accepts.
-          ...(registration || reader || retrieval || reminder || webName || mcpName ? { refuse: () => {
+          ...(registration || reader || shellCall || retrieval || reminder || webName || mcpName ? { refuse: () => {
             if (!offered.has(call.name)) return { code: "tool_unavailable", detail: "it was not offered for this request" };
+            if (shellCall) return prepared && shell ? shellRefusal(shell.cwd, prepared)
+              : { code: "tool_unavailable", detail: "No workspace is bound" };
             if (mcpName) {
               if (!mcp?.available()) return { code: "tool_unavailable", detail: "MCP binding is unavailable" };
               let args: unknown; try { args = JSON.parse(call.arguments); } catch { return { code: "invalid_arguments", detail: "Invalid JSON" }; }
@@ -252,7 +263,10 @@ export function createSession(options: SessionOptions): PersistentSession {
             const problem = schemaProblem(registration.parameters, JSON.parse(call.arguments));
             return problem ? { code: "invalid_arguments", detail: problem } : undefined;
           } } : {}),
-          execute: mcp ? async (_call, signal) => {
+          execute: prepared && "args" in prepared && shell ? (_call, signal) =>
+            runShell(shell.runner, shell.results, prepared.args, { channel: turn.channelId, invocationId: id },
+              limits.inlineBytes, signal ?? port.signal)
+          : mcp ? async (_call, signal) => {
             const result = await mcp.call(JSON.parse(call.arguments), signal ?? port.signal);
             return { content: result.content, outcome: result.code ? { status: "failed", code: result.code } : { status: "succeeded" } };
           } : web ? async (_call, signal) => {
@@ -279,7 +293,7 @@ export function createSession(options: SessionOptions): PersistentSession {
           recordSkip: (content, code) => {
             append({ role: "tool", callId: call.id, content, outcome: { status: "skipped", code }, ...(webName ? { webNoDispatch: true as const } : {}) });
             // Built-in tools keep their event stream as it was: a skip is silent.
-            if (registration || reader || retrieval || reminder || webName || mcpName) emit({ channel: turn.channelId, ...(recorded ? { revision: recorded.revision } : {}),
+            if (registration || reader || shellCall || retrieval || reminder || webName || mcpName) emit({ channel: turn.channelId, ...(recorded ? { revision: recorded.revision } : {}),
               event: { type: "tool_call", turnId: String(turn.turnId), id: call.id, name: call.name, status: "skipped", output: content, invocationId: id } });
           },
           mark: () => {
@@ -351,9 +365,9 @@ export function createSession(options: SessionOptions): PersistentSession {
     }
     return current;
   };
-  const tools = catalog && toolControls();
+  const tools = catalog || shell ? toolControls() : undefined;
   function toolControls(): ToolControls {
-    const book = catalog!;
+    const book = catalog ?? createToolCatalog({ catalog: [] }, []);
     const waiting = () => new Set(approvals.waiting().map(request => invocationId(request.turnId, request.toolCallId)));
     /** A tool that just became unavailable cannot be approved any more. */
     const closeUnavailable = () => { for (const entry of book.entries) if (book.unavailable(entry.name)) approvals.closeTool(entry.name); };
@@ -373,7 +387,7 @@ export function createSession(options: SessionOptions): PersistentSession {
       return result.revision;
     };
     return {
-      list: () => [...book.entries.map(entry => book.availability(entry)), { name: READ_TOOL_RESULT, group: "builtin", available: true }],
+      list: () => [...book.entries.map(entry => book.availability(entry)), ...localTools.map(({ name }) => ({ name, group: "builtin" as const, available: true })), { name: READ_TOOL_RESULT, group: "builtin", available: true }],
       serve(handlers, next) { book.serve(handlers); executor = next; closeUnavailable(); },
       revoke: name => change(name, "revocable", () => persist(name, true)),
       restore: name => change(name, "revocable", () => persist(name, false)),
