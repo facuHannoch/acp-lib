@@ -34,6 +34,7 @@ export interface DevelopmentOptions {
   instructions?: string;
   /** SQLite file for a durable session; memory when omitted. */
   database?: string;
+  cwd?: string;
   /** Managed session media root; explicit databases default to PATH.media. */
   mediaRoot?: string;
   /** Expected ID for a named session, or the ID to assign on creation. */
@@ -121,7 +122,7 @@ export async function openDevelopment(options: DevelopmentOptions) {
   };
   let webTools = creating ? makeWebTools() : undefined;
   const opened = adapter.open({ mode: options.database && !options.create ? "open" : "create",
-    identity: { sessionId, compatibilityKey }, config: managedConfig, requiredScriptDigest: script?.modelDigest });
+    cwd: options.cwd, identity: { sessionId, compatibilityKey }, config: managedConfig, requiredScriptDigest: script?.modelDigest });
   if (!opened.ok) { if (tempMedia) rmSync(tempMedia, { recursive: true, force: true }); throw new Error(`Cannot open session storage (${opened.error.code}): ${opened.error.message}`); }
   const storage = opened.value;
   let mcp: Awaited<ReturnType<typeof openMcpRegistry>> | undefined;

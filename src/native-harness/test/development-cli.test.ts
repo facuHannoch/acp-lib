@@ -52,7 +52,16 @@ test("CLI creates fresh durable sessions and reopens by ID or database path", as
     expect(readdirSync(sessions).sort()).toEqual([first, second].sort());
     const path = join(sessions, first, "session.sqlite");
     expect(createSqliteStorageAdapter(path).readSavedHeader()).toMatchObject({ ok: true, value: { sessionId: first } });
-    expect(await start("--session", first)).toBe(first);
+    function workspace() {
+      const opened = createSqliteStorageAdapter(path).open({ mode: "open", identity: { sessionId: first, compatibilityKey: "" } });
+      if (!opened.ok) throw Error(opened.error.message);
+      try { return opened.value.cwd; } finally { opened.value.close(); }
+    }
+    expect(workspace()).toBe(process.cwd());
+    expect(await start("--session", first, "--cwd", home)).toBe(first);
+    expect(workspace()).toBe(home);
+    expect(await start("--session", first, "--resume")).toBe(first);
+    expect(workspace()).toBe(home);
     expect(await start("--db", path)).toBe(first);
     expect(await start("--session", "chosen", "--create", "--script", script)).toBe("chosen");
     expect(await start("--session", "chosen")).toBe("chosen");

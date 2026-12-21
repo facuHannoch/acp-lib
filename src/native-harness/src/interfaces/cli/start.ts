@@ -13,7 +13,7 @@ import { existsSync } from "node:fs";
 import { createSqliteStorageAdapter } from "../../state/storage/sqlite.ts";
 import { chooseManagedConfig, managedSessionPaths } from "../../runtime/config/paths.ts";
 
-export interface StartOptions { database?: string; sessionId?: string; create?: boolean; resume?: boolean; script?: string; instructions?: string; debug?: boolean; debugTools?: boolean; timelineTools?: boolean }
+export interface StartOptions { cwd?: string; database?: string; sessionId?: string; create?: boolean; resume?: boolean; script?: string; instructions?: string; debug?: boolean; debugTools?: boolean; timelineTools?: boolean }
 
 export async function start(options: StartOptions = {}) {
   if (options.database !== undefined && options.sessionId !== undefined)
@@ -48,7 +48,10 @@ export async function start(options: StartOptions = {}) {
     inspectorPort: Number(process.env.HARNESS_INSPECTOR_PORT ?? 3000), webChatPort: Number(process.env.HARNESS_CHAT_PORT ?? 3001) } : agentConfiguration();
   if (config.managedDirectory) await mkdir(config.managedDirectory, { recursive: true, mode: 0o700 });
   if (managed && create) await mkdir(managed.directory, { recursive: true, mode: 0o700 });
-  const development = await openDevelopment({ systemPrompt, database, ...(managed ? { mediaRoot: join(managed.directory, "media") } : {}), sessionId, create, script, managedConfig, instructions,
+  const development = await openDevelopment({ systemPrompt, database,
+    // Reopening from a different terminal must preserve the existing workspace.
+    cwd: options.cwd !== undefined ? resolve(options.cwd) : create ? process.cwd() : undefined,
+    ...(managed ? { mediaRoot: join(managed.directory, "media") } : {}), sessionId, create, script, managedConfig, instructions,
     debugTools: options.debug || options.debugTools,
     timelineTools: options.timelineTools,
     debugInstructions: options.debug && instructions === undefined ? loadInstructions("agent-demo") : undefined,
