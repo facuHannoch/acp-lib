@@ -56,6 +56,21 @@ function deadline(ms: number | undefined, fire: () => void) {
   return () => clearTimeout(timer);
 }
 
+// Detached groups survive a hard kill of the harness. A separate Bash
+// watches a private pipe held only by this process. EOF without disarming
+// means ownership was lost, even if no JS teardown could run.
+function watchOwner(pid: number) {
+  const watcher = Bun.spawn(["/bin/bash", "-c",
+    'if ! IFS= read -r done; then kill -KILL -- "-$1"; fi', "watch-owner", String(pid)], {
+    detached: true, stdin: "pipe", stdout: "ignore", stderr: "ignore", env: {},
+  });
+  return async () => {
+    try { watcher.stdin.write("done\n"); await watcher.stdin.end(); }
+    catch { /* An already closed pipe cannot hold up normal teardown. */ }
+    await watcher.exited;
+  };
+}
+
 /** Bash is the process group leader. Its exit and the two pipe EOFs are
  * independent: waiting for EOF first can hang on a surviving grandchild. */
 export function bashRunner(config?: ManagedConfig, environment = process.env): Pick<ExecutionPort, "run"> {
@@ -70,6 +85,14 @@ export function bashRunner(config?: ManagedConfig, environment = process.env): P
       try { child = launch(request); }
       catch (error) { return { ok: false, code: "launch_failed", message: `Could not start Bash: ${(error as Error).message}` }; }
 
+      let disarm: ReturnType<typeof watchOwner> | undefined;
+      if (request.background) {
+        try { disarm = watchOwner(child.pid); }
+        catch {
+          await terminate(child.pid);
+          return { ok: true, settled: Promise.resolve({ status: "uncertain" }) };
+        }
+      }
       const finished = Promise.withResolvers<RunOutcome>();
       const interrupted = () => finished.resolve({ status: "interrupted", termination: "uncertain" });
       request.signal.addEventListener("abort", interrupted, { once: true });
@@ -89,6 +112,7 @@ export function bashRunner(config?: ManagedConfig, environment = process.env): P
         clear();
         request.signal.removeEventListener("abort", interrupted);
         const gone = await terminate(child.pid);
+        await disarm?.();
         // A deliberately detached process can keep the pipe open outside
         // the managed group. Bound that wait and never report a clean exit.
         const timeout = setTimeout(() => drain.abort(), graceMs);
