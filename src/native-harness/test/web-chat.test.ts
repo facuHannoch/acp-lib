@@ -31,6 +31,7 @@ test("LAN chat uses the same agent, requires pairing and delivers notice-started
     const refused = await fetch(`${base}/messages`, { method: "POST", headers: { Authorization: "Bearer test-pairing", Origin: base },
       body: JSON.stringify({ channelId: "bob", participantId: "bob", text }) });
     const sizes = { code: "input_too_large", maxBytes, actualBytes: maxBytes + 2 };
+    expect(refused.status).toBe(413);
     expect(await refused.json()).toMatchObject(sizes);
     expect(agent.notify({ channelId: "bob", fromChannelId: "alice", text })).toMatchObject(sizes);
     const events = await fetch(`${base}/events?channelId=bob&token=test-pairing`);

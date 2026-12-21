@@ -10,6 +10,7 @@ export class LiveQueue {
   private idle: (() => void)[] = [];
   private dropped = new Set<string>();
   constructor(private readonly write: (message: unknown) => Promise<void>, private readonly fail: (error: unknown) => void, private readonly limit = MAX_FRAME_BYTES) {}
+  // LineWriter excludes the terminating newline from MAX_FRAME_BYTES.
   private size(message: unknown) { return new TextEncoder().encode(JSON.stringify(message)).length; }
   private push(message: any) {
     const bytes = this.size(message);

@@ -86,7 +86,7 @@ export function createChannelHandler(session: LocalSession, outputs?: ChannelOut
     const accepted = session.agent.send(input);
     if (!accepted.accepted) {
       const sizes = accepted.code === "input_too_large" ? { maxBytes: accepted.maxBytes, actualBytes: accepted.actualBytes } : {};
-      return Response.json({ error: accepted.error, code: accepted.code, ...sizes }, { status: accepted.code === "invalid_input" ? 400 : 409 });
+      return Response.json({ error: accepted.error, code: accepted.code, ...sizes }, { status: accepted.code === "input_too_large" ? 413 : accepted.code === "invalid_input" ? 400 : 409 });
     }
     try { return Response.json({ answer: await reply(accepted.itemId) }); }
     catch (error) { return Response.json({ error: String(error) }, { status: 500 }); }
