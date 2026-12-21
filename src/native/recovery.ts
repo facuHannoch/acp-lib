@@ -53,7 +53,7 @@ export async function readCompleteMessage(client: HarnessClient, messageId: stri
 
 /** The catalog and startup edits are installed before recovered work can start. */
 export async function openOrCreate(
-  client: HarnessClient, config: { sessionId: string; config?: RoutineConfigInput; mcpRuntimeHeaders?: McpRuntimeHeadersProvider; inferenceRelayGrant?: InferenceRelayGrantProvider; onInferenceRelayOpenFailure?: InferenceRelayOpenFailure },
+  client: HarnessClient, config: { sessionId: string; workspaceCwd?: string; config?: RoutineConfigInput; mcpRuntimeHeaders?: McpRuntimeHeadersProvider; inferenceRelayGrant?: InferenceRelayGrantProvider; onInferenceRelayOpenFailure?: InferenceRelayOpenFailure },
   batch: PendingChannelChange[], tools: Parameters<HarnessClient["openSession"]>[0]["tools"], signal: AbortSignal, reminders?: ReminderSync, relayFence?: RelayIssuanceFence,
 ) {
   const admission = reminders?.routineAdmission ?? new RoutineAdmission();
@@ -71,6 +71,7 @@ export async function openOrCreate(
       signal.throwIfAborted();
       const params = {
         sessionId: config.sessionId, config: admission.configForOpen(config.config), ...changes,
+        ...(config.workspaceCwd !== undefined ? { cwd: config.workspaceCwd } : {}),
         ...(staged.length ? { reminderChanges: staged } : {}),
       };
       const send = (request: typeof params) => executableRelayOpen(config.inferenceRelayGrant, config.sessionId, signal, (grant, markSent) => executableMcpOpen(config.mcpRuntimeHeaders, signal, material => {

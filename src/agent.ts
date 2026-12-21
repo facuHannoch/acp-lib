@@ -175,6 +175,7 @@ export class Agent {
       ? new NativeHarnessHost({
         sessionId: id,
         ...config.harness,
+        workspaceCwd: config.conversationDefaults?.cwd,
         ...(toolNames?.answer ? { workerApprovalContext: { answerTool: toolNames.answer,
           read: ({ channel, policyNames }) => isAgentConversationId(channel)
             ? readForwardedWorkerPermissions(this.manager.liveConversation(channel), policyNames) : [],

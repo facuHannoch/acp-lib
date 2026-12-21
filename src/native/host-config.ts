@@ -44,7 +44,10 @@ export interface NativeHarnessHostConfig {
   readonly command?: readonly string[];
   readonly launcher?: AcpLauncher;
   readonly env?: Record<string, string>;
+  /** Working directory of the harness process itself. */
   readonly cwd?: string;
+  /** Session directory in the harness environment, supplied by conversationDefaults. */
+  readonly workspaceCwd?: string;
   readonly records?: NativeHostRecords;
   /** `final`: complete assistant messages only. `stream`: text deltas too. Default `final`. */
   readonly text?: "final" | "stream";
