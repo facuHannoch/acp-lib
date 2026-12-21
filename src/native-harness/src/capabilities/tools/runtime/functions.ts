@@ -1,5 +1,6 @@
+import { bytePage, matchingLines } from "./result-pages.ts";
 import type { StorageSnapshot } from "../../../contracts/storage.ts";
-import type { FunctionCall, FunctionExecutor, ResultReference, ToolLimits, ToolOutcome, ToolRegistration } from "../../../contracts/tools.ts";
+import type { FunctionCall, FunctionExecutor, HarnessResultStore, ReadToolResultArgs, ResultReference, ToolLimits, ToolOutcome, ToolRegistration } from "../../../contracts/tools.ts";
 import { DEFAULT_INLINE_FUNCTION_RESULT_BYTES, encodeInlineFunctionResult } from "../../../contracts/tools.ts";
 
 /** Adjustable defaults (BUSINESS_RULES.md, tools and callbacks). */
@@ -69,7 +70,7 @@ export async function runFunction(options: {
       return { content: JSON.stringify({ ok: true, preview, result_id: answer.reference.resultId, bytes: answer.reference.bytes,
         ...(answer.reference.expiresAt ? { expires_at: answer.reference.expiresAt } : {}),
         note: "The full result is stored. Read it in parts with read_tool_result and this result_id." }),
-        outcome: { status: "succeeded", reference: structuredClone(answer.reference) } };
+        outcome: { status: "succeeded", reference: { ...structuredClone(answer.reference), source: "host" } } };
     }
     const { content, bytes: inlineBytes } = encodeInlineFunctionResult(JSON.stringify((answer as { output?: unknown })?.output ?? null) ?? "null");
     // A producer stores what does not fit and sends a reference. Bytes that
@@ -102,27 +103,44 @@ export function locateResult(view: StorageSnapshot, resultId: string): { channel
  * harness, never from the arguments: only the channel that produced a result
  * can read it, whatever it has seen in shared history. */
 export async function readResult(options: {
-  executor: FunctionExecutor | undefined; view: StorageSnapshot; channel: string; arguments: string; limits: ToolLimits; signal: AbortSignal; now?: () => number;
+  executor: FunctionExecutor | undefined; results?: HarnessResultStore; view: StorageSnapshot; channel: string; arguments: string; limits: ToolLimits; signal: AbortSignal; now?: () => number;
 }): Promise<Settled> {
-  let args: { result_id?: unknown; offset?: unknown; length?: unknown };
+  let args: ReadToolResultArgs;
   try { args = JSON.parse(options.arguments); } catch { return failure("failed", "invalid_arguments", "read_tool_result needs a JSON object."); }
   if (typeof args?.result_id !== "string" || !args.result_id) return failure("failed", "invalid_arguments", "read_tool_result needs result_id.");
-  const offset = args.offset === undefined ? 0 : args.offset, length = args.length === undefined ? options.limits.readBytes : args.length;
-  if (!Number.isSafeInteger(offset) || (offset as number) < 0 || !Number.isSafeInteger(length) || (length as number) < 1)
-    return failure("failed", "invalid_arguments", "offset must be a nonnegative integer and length a positive integer.");
+  const search = args.pattern !== undefined;
+  const offset = args.offset === undefined ? (search ? 1 : 0) : args.offset;
+  const length = args.length === undefined ? options.limits.readBytes : args.length;
+  if (Object.keys(args).some(key => !["result_id", "offset", "length", "pattern", "ignore_case"].includes(key))
+    || (search && typeof args.pattern !== "string")
+    || (args.ignore_case !== undefined && (!search || typeof args.ignore_case !== "boolean"))
+    || !Number.isSafeInteger(offset) || offset < (search ? 1 : 0) || !Number.isSafeInteger(length) || length < 1)
+    return failure("failed", "invalid_arguments", "Use a byte offset or a literal pattern with a 1-based line offset, optional ignore_case and positive length.");
   const found = locateResult(options.view, args.result_id);
   if (!found) return failure("failed", "result_not_found", "No stored result has this result_id. Use an ID returned by a tool in this conversation.");
   if (found.channel !== options.channel) return failure("failed", "result_forbidden", "That result belongs to another conversation and cannot be read here.");
   if (found.reference.expiresAt !== undefined && Date.parse(found.reference.expiresAt) <= (options.now ?? Date.now)())
-    return failure("failed", "result_expired", "That result was temporary and has expired. The original tool call keeps its recorded outcome.");
-  if (!options.executor) return failure("failed", "result_unavailable", "The process that holds that result is not connected.");
-  try {
-    const page = await options.executor.read({ resultId: args.result_id, invocationId: `${found.turnId}:${found.callId}`, channel: options.channel,
-      offset: offset as number, length: Math.min(length as number, options.limits.readBytes) }, options.signal);
+    return failure("failed", "result_expired", "That result has expired. The original tool call keeps its recorded outcome.");
+  const producer = found.reference.source === "harness" ? options.results : options.executor;
+  if (!producer) return failure("failed", "result_unavailable", "The producer of that result is unavailable.");
+  const read = async (offset: number, length: number) => {
     options.signal.throwIfAborted();
-    const text = String(page.text ?? "");
-    return { content: JSON.stringify({ ok: true, text, total_bytes: page.totalBytes, eof: page.eof === true,
-      ...(page.eof === true ? {} : { next_offset: (offset as number) + bytes(text) }) }), outcome: { status: "succeeded" } };
+    const page = await producer.read({ resultId: args.result_id, invocationId: `${found.turnId}:${found.callId}`,
+      channel: options.channel, offset, length }, options.signal);
+    options.signal.throwIfAborted();
+    if (typeof page?.text !== "string" || typeof page.eof !== "boolean" || !Number.isSafeInteger(page.totalBytes)
+      || (!page.eof && offset + bytes(page.text) > found.reference.bytes))
+      throw new CallbackFailure("invalid_result", "The producer returned an invalid page.");
+    return page;
+  };
+  try {
+    const size = Math.min(length, options.limits.readBytes);
+    const limit = Math.min(options.limits.readBytes, options.limits.inlineBytes);
+    const content = args.pattern === undefined
+      ? bytePage(await read(offset, size), offset, size, limit)
+      : await matchingLines(read, args.pattern, args.ignore_case === true, offset, size, limit, options.limits.readBytes);
+    if (!content) return failure("failed", "invalid_arguments", "Cannot fit a character in this page. Increase length or check the offset.");
+    return { content, outcome: { status: "succeeded" } };
   } catch (error) {
     if (options.signal.aborted) throw options.signal.reason instanceof Error ? options.signal.reason : new Error("Turn interrupted");
     if (error instanceof CallbackFailure) return failure("failed", error.code, error.message);

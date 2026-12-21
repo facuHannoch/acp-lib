@@ -1,6 +1,5 @@
 import { timelineToolNames } from "../../../util/timeline-tool-names.ts";
-import type { ToolDefinition } from "../../../contracts/loop.ts";
-import type { ToolAvailability, ToolCatalogInput, ToolRegistration } from "../../../contracts/tools.ts";
+import type { ShellResultToolDefinition, ToolAvailability, ToolCatalogInput, ToolRegistration } from "../../../contracts/tools.ts";
 
 /** A catalog the open must refuse, or a runtime operation on the wrong entry. */
 export class CatalogError extends Error {
@@ -10,13 +9,16 @@ const invalid = (message: string): never => { throw new CatalogError("invalid_pa
 const word = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const duration = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0;
 
-/** The scoped reader for results held by their producer. Offered whenever a
- * catalog exists; its name is reserved. */
+/** The scoped reader for results held by their producer. Offered with shell or a
+ * catalog; its name is reserved. */
 export const READ_TOOL_RESULT = "read_tool_result";
-export const readToolResultDefinition: ToolDefinition = {
+export const reservedResultTools = [READ_TOOL_RESULT, "shell", "edit", "shell_job"] as const;
+export const readToolResultDefinition: ShellResultToolDefinition = {
+  keepLatestWhole: true,
   name: READ_TOOL_RESULT,
-  description: "Read part of a tool result that was too large to show in full. Use the result_id from that result. Only results produced in this conversation can be read.",
-  parameters: { type: "object", properties: { result_id: { type: "string" }, offset: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 } },
+  description: "Read part of a tool result that was too large to show in full. Use the result_id from that result. Only this conversation’s results are readable. Use byte offset and length, or a literal pattern with optional ignore_case and a 1-based starting line as offset. Resume with next_offset.",
+  parameters: { type: "object", properties: { result_id: { type: "string" }, offset: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 },
+    pattern: { type: "string" }, ignore_case: { type: "boolean" } },
     required: ["result_id"], additionalProperties: false },
 };
 
@@ -27,7 +29,7 @@ export function parseCatalog(raw: unknown, reserved: readonly string[]): ToolCat
   const input = raw as Record<string, unknown>;
   for (const key of Object.keys(input)) if (!["catalog", "enabled", "defaultDeadlineMs"].includes(key)) invalid(`tools: unsupported field ${key}`);
   if (!Array.isArray(input.catalog)) return invalid("tools.catalog must be an array");
-  const names = new Set<string>([...reserved, ...timelineToolNames, READ_TOOL_RESULT, "notify_channel"]);
+  const names = new Set<string>([...reserved, ...timelineToolNames, ...reservedResultTools, "notify_channel"]);
   const catalog = input.catalog.map((value, index): ToolRegistration => {
     const at = `tools.catalog[${index}]`;
     if (!value || typeof value !== "object" || Array.isArray(value)) invalid(`${at} must be an object`);
