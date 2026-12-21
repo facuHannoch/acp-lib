@@ -85,13 +85,11 @@ export function bashRunner(config?: ManagedConfig, environment = process.env): P
       try { child = launch(request); }
       catch (error) { return { ok: false, code: "launch_failed", message: `Could not start Bash: ${(error as Error).message}` }; }
 
-      let disarm: ReturnType<typeof watchOwner> | undefined;
-      if (request.background) {
-        try { disarm = watchOwner(child.pid); }
-        catch {
-          await terminate(child.pid);
-          return { ok: true, settled: Promise.resolve({ status: "uncertain" }) };
-        }
+      let disarm: ReturnType<typeof watchOwner>;
+      try { disarm = watchOwner(child.pid); }
+      catch {
+        await terminate(child.pid);
+        return { ok: true, settled: Promise.resolve({ status: "uncertain" }) };
       }
       const finished = Promise.withResolvers<RunOutcome>();
       const interrupted = () => finished.resolve({ status: "interrupted", termination: "uncertain" });
@@ -112,7 +110,7 @@ export function bashRunner(config?: ManagedConfig, environment = process.env): P
         clear();
         request.signal.removeEventListener("abort", interrupted);
         const gone = await terminate(child.pid);
-        await disarm?.();
+        await disarm();
         // A deliberately detached process can keep the pipe open outside
         // the managed group. Bound that wait and never report a clean exit.
         const timeout = setTimeout(() => drain.abort(), graceMs);

@@ -57,12 +57,12 @@ test("a TERM-resistant command is killed after the grace period", async () => {
   expect(() => process.kill(Number(pid), 0)).toThrow();
 });
 
-test("background group cannot keep running after abrupt owner loss", async () => {
+for (const background of [false, true]) test(`abrupt owner loss terminates group (background=${background})`, async () => {
   const { mkdtempSync, existsSync, rmSync } = await import("node:fs");
   const root = mkdtempSync("/tmp/job-owner-");
   const script = `
     import { bashRunner } from ${JSON.stringify(new URL("../src/runtime/execution/bash.ts", import.meta.url).pathname)};
-    const run = await bashRunner().run({ channel: "a", invocationId: "1:x", background: true,
+    const run = await bashRunner().run({ channel: "a", invocationId: "1:x", background: ${background},
       command: "echo ready; sleep 0.8; touch survived", cwd: ${JSON.stringify(root)}, signal: new AbortController().signal,
       output() { console.log("ready"); } });
     await run.settled;`;
