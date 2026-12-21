@@ -145,7 +145,7 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
     }
     return memory;
   };
-  const server = createProtocolServer(async ({ mode, sessionId, config: inline, tools, mcpRuntimeHeaders, inferenceRelayGrant }) => {
+  const server = createProtocolServer(async ({ mode, sessionId, cwd, config: inline, tools, mcpRuntimeHeaders, inferenceRelayGrant }) => {
     // Decision 0021: the catalog's names must not collide with the built-ins.
     const catalog = tools && parseCatalog(tools, [...BUILTINS, ...webDefinitions].map(tool => tool.name));
     const paths = options.home ? managedSessionPaths(sessionId, options.home) : undefined;
@@ -177,7 +177,7 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
       try { relayGrant = resolveInferenceRelayGrant(config.model, inferenceRelayGrant); }
       catch (error) { return error instanceof Error ? error.message : "Inference relay grant is invalid"; }
     } : undefined;
-    const opened = adapter.open({ mode, identity: { sessionId, compatibilityKey }, config, requiredScriptDigest: script?.modelDigest, checkExecution });
+    const opened = adapter.open({ mode, cwd, identity: { sessionId, compatibilityKey }, config, requiredScriptDigest: script?.modelDigest, checkExecution });
     if (!opened.ok) {
       const code = opened.error.code;
       throw new SessionOpenError(code === "not_found" || code === "already_exists" || code === "owner_conflict" || code === "incompatible" || code === "invalid_config" ? code : "storage_failure", opened.error.message);
@@ -192,6 +192,8 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
       const execution = storage.executionCompatible();
       if (!execution.ok) throw new Error(execution.error.message);
       if (!execution.value) {
+        if (cwd !== undefined && cwd !== storage.cwd)
+          throw new SessionOpenError("invalid_state", "Changing cwd requires executable access");
         if (inferenceRelayGrant !== undefined) throw new SessionOpenError("invalid_config", "Inference relay grant requires executable access");
         if (runtimeHeaders !== undefined) throw new SessionOpenError("invalid_config", "Runtime MCP headers require executable access");
         imageInput = false;
@@ -318,7 +320,7 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
         } });
         return { model, tools: [echoDefinition, recordDefinition, holdDefinition], executeTool };
       } });
-      return { session, config, imageInput, inspector, ...(Object.keys(unavailable).length ? { webUnavailable: unavailable } : {}), ...(mcp ? { mcpStatus: mcp.status, stopMcp: mcp.close } : {}), ...(attachments ? { attachments } : {}), close() { void mcp?.close(); attachments?.close(); opened.value.close(); }, commitConfig() {
+      return { session, cwd: storage.cwd, config, imageInput, inspector, ...(Object.keys(unavailable).length ? { webUnavailable: unavailable } : {}), ...(mcp ? { mcpStatus: mcp.status, stopMcp: mcp.close } : {}), ...(attachments ? { attachments } : {}), close() { void mcp?.close(); attachments?.close(); opened.value.close(); }, commitConfig() {
         const saved = storage.saveConfig(config);
         if (!saved.ok && saved.error.code !== "incompatible") throw new SessionOpenError("storage_failure", saved.error.message);
       }, exportArchive: () => storage.exportArchive() };

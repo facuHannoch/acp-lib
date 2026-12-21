@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { isWorkspacePath } from "../../util/workspace.ts";
 import type { InspectorStatus } from "../../contracts/inspector.ts";
 import { attachmentView } from "../../contracts/attachments.ts";
 import { OperatorFault, operatorMethods, operatorRead, readValue } from "./operator.ts";
@@ -36,13 +38,14 @@ class Fault extends Error {
 export class SessionOpenError extends Error {
   constructor(readonly code: DurableErrorCode, message: string) { super(message); }
 }
-export interface SessionRequest { mode: "create" | "open"; sessionId: string; config?: ProtocolConfig; mcpRuntimeHeaders?: unknown; inferenceRelayGrant?: unknown;
+export interface SessionRequest { cwd?: string; mode: "create" | "open"; sessionId: string; config?: ProtocolConfig; mcpRuntimeHeaders?: unknown; inferenceRelayGrant?: unknown;
   /** Decision 0021: a catalog whose shape is valid. The factory checks its names
    * against its built-in tools and passes it to the session. */
   tools?: ToolCatalogInput }
 /** `close` releases storage ownership; the endpoint calls it when it is disposed
  * or when a load cannot be answered. */
 export interface OpenedSession {
+  cwd?: string;
   session: PersistentSession; close(): void;
   config?: ProtocolConfig;
   /** Persist the chosen config only after the response can be produced. */
@@ -83,6 +86,19 @@ function text(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) bad("Expected a nonempty string");
   return value as string;
 }
+function workspacePath(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  return isWorkspacePath(value) ? value : bad("cwd must be an absolute path in the harness environment");
+}
+
+function workspaceView({ cwd }: OpenedSession) {
+  if (cwd === undefined) return {};
+  // A view reflects the filesystem now, even when the session stayed open.
+  let available = false;
+  try { available = statSync(cwd).isDirectory(); } catch { /* Missing or inaccessible. */ }
+  return { workspace: { cwd, available } };
+}
+
 function count(value: unknown, fallback: number): number {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 1000) bad("Expected a limit between 1 and 1000");
@@ -208,7 +224,7 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
     const image = opened.imageInput && (opened.session.reminders?.executable() ?? true)
       ? { imageInput: true as const, imageLimits: { formats: ["image/png", "image/jpeg", "image/webp"], fileBytes: ATTACHMENT_LIMITS.fileBytes,
         turnBytes: ATTACHMENT_LIMITS.imageBytesPerTurn, maxImages: ATTACHMENT_LIMITS.references, maxSide: ATTACHMENT_LIMITS.imageSide, maxPixels: ATTACHMENT_LIMITS.imagePixels } } : {};
-    return { ...inspectorStatus(opened), sessionId: value.sessionId, lifecycle: value.lifecycle, revision, ...image, ...(opened.webUnavailable ? { webUnavailable: opened.webUnavailable } : {}), ...(opened.mcpStatus ? { mcpServers: opened.mcpStatus() } : {}) };
+    return { ...workspaceView(opened), ...inspectorStatus(opened), sessionId: value.sessionId, lifecycle: value.lifecycle, revision, ...image, ...(opened.webUnavailable ? { webUnavailable: opened.webUnavailable } : {}), ...(opened.mcpStatus ? { mcpServers: opened.mcpStatus() } : {}) };
   }
 
   function inspectorStatus(opened: OpenedSession) {
@@ -279,8 +295,9 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
       return { valid: true };
     }
     if (method === "session/create") {
-      keys(p, ["sessionId", "config", "participants", "channels", "channelChanges", "tools", "reminderChanges", "mcpRuntimeHeaders", "inferenceRelayGrant"]);
+      keys(p, ["sessionId", "cwd", "config", "participants", "channels", "channelChanges", "tools", "reminderChanges", "mcpRuntimeHeaders", "inferenceRelayGrant"]);
       const reminderBatch = parseReminderBatch(p.reminderChanges);
+      const cwd = workspacePath(p.cwd);
       const tools = catalogOf(p.tools);
       const sessionId = text(p.sessionId);
       if (current || opening) throw new Fault("already_exists", "One session per endpoint");
@@ -298,7 +315,7 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
       // effective configuration is known.
       const batch = p.channelChanges === undefined ? undefined : parseChannelChanges(p.channelChanges);
       if (batch && p.config?.policies) checkPolicies(batch, Object.keys(p.config.policies));
-      const opened = await attach({ mode: "create", sessionId, config: p.config, mcpRuntimeHeaders: p.mcpRuntimeHeaders, inferenceRelayGrant: p.inferenceRelayGrant, ...(tools ? { tools } : {}) });
+      const opened = await attach({ mode: "create", sessionId, cwd, config: p.config, mcpRuntimeHeaders: p.mcpRuntimeHeaders, inferenceRelayGrant: p.inferenceRelayGrant, ...(tools ? { tools } : {}) });
       let results: ChannelChangeResult[] | undefined;
       let reminderResult: ReturnType<typeof reminderView>;
       try {
@@ -314,11 +331,12 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
       finally { opening = false; }
       if (batch?.length || opened.session.reminders) holdAfterResponse(() => { if (current === opened) opened.session.start(); });
       else opened.session.start();
-      return { ...(opened.session.operatorReads ? ready(opened) : { sessionId }), ...reminderResult, ...(results ? { channelChanges: results } : {}) };
+      return { ...(opened.session.operatorReads ? ready(opened) : { sessionId, ...workspaceView(opened) }), ...reminderResult, ...(results ? { channelChanges: results } : {}) };
     }
     if (method === "session/open") {
-      keys(p, ["sessionId", "config", "channelChanges", "tools", "reminderChanges", "mcpRuntimeHeaders", "inferenceRelayGrant"]);
+      keys(p, ["sessionId", "cwd", "config", "channelChanges", "tools", "reminderChanges", "mcpRuntimeHeaders", "inferenceRelayGrant"]);
       const reminderBatch = parseReminderBatch(p.reminderChanges);
+      const cwd = workspacePath(p.cwd);
       const tools = catalogOf(p.tools);
       const sessionId = text(p.sessionId);
       const batch = p.channelChanges === undefined ? undefined : parseChannelChanges(p.channelChanges);
@@ -328,12 +346,14 @@ export function createProtocolServer(open: (request: SessionRequest) => Promise<
       if (current) {
         if (p.mcpRuntimeHeaders !== undefined || p.inferenceRelayGrant !== undefined) bad("Runtime material requires a new executable open");
         if (ready(current).sessionId !== sessionId) throw new Fault("already_exists", "One session per endpoint");
+        if (cwd !== undefined && cwd !== current.cwd)
+          throw new Fault("invalid_state", "Changing cwd requires a new executable open");
         if (batch && !sameBatch(startup?.batch ?? [], batch)) throw new Fault("invalid_state", "The session is already open; send newer channel changes through the channel methods");
         if (tools && !(startupTools && sameCatalog(startupTools, tools))) throw new Fault("invalid_state", "The session is already open with another tool catalog; use the tool methods");
         if (p.reminderChanges !== undefined && JSON.stringify(reminderBatch) !== JSON.stringify(reminderStartup?.batch ?? [])) throw new Fault("invalid_state", "The session is already open; send changes through reminder/change");
         return { ...ready(current), ...reminderView(current.session, reminderStartup?.results), ...(startup ? { channelChanges: startup.results } : {}) };
       }
-      const opened = await attach({ mode: "open", sessionId, config: p.config, mcpRuntimeHeaders: p.mcpRuntimeHeaders, inferenceRelayGrant: p.inferenceRelayGrant, ...(tools ? { tools } : {}) });
+      const opened = await attach({ mode: "open", sessionId, cwd, config: p.config, mcpRuntimeHeaders: p.mcpRuntimeHeaders, inferenceRelayGrant: p.inferenceRelayGrant, ...(tools ? { tools } : {}) });
       try {
         const finish = batch && await prepare(opened, batch);
         // From here to the end of the block nothing is awaited: the resumes, the
