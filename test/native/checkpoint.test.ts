@@ -1205,7 +1205,10 @@ test("operator stdio reads stay bounded on 10,000 records, catch-up retries from
   const held = captured().find(request => request.channel === alice.id)!;
   expect(JSON.stringify(held.messages)).not.toContain("Correction from Bob");
   expect(held.revision).toBeLessThan((await host.status()).revision);
-  expect(Buffer.byteLength(JSON.stringify(held.messages))).toBeLessThan(16_384);
+  // The first scripted request starts at four bytes per token. Its messages
+  // share the legacy input allowance with the fixed envelope and tool offer.
+  const messageTokens = Math.ceil(Buffer.byteLength(JSON.stringify(held.messages)) / 4);
+  expect(messageTokens).toBeLessThan(16_384 - 2_048 - 1_024);
   expect(snapshots()).toBe(0);
   await alice.attachObservation();
   expect(snapshots()).toBe(0);
