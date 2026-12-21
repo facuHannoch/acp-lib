@@ -145,6 +145,46 @@ export function storageConformance(name: string, location: () => SessionStorageA
       });
     }
 
+    test("a taken input beyond legacy intake survives zero history headroom in full", () => {
+      const { s } = create();
+      try {
+        const text = "é".repeat(100 * 1024);
+        ok(msg(s, text, "c1", "log"));
+        ok(msg(s, "later", "c1", "next"));
+        const first = begin(s);
+        const turnId = first.turn.turnId;
+        expect(first.items.map(item => item.itemId)).toEqual(["log"]);
+        expect(ok(s.takePending(turnId)).items).toEqual([]);
+        const read = ok(s.readInferenceContext({ channelId: "c1", turnId, limits: { ...contextLimits, maxReadBytes: 0 } }));
+        if ("code" in read) throw new Error(read.code);
+        expect(read.required[0]!.message.content).toBe('Participant: "ana"\n\n' + text);
+        say(s, turnId, "done");
+        expect(ok(s.takePending(turnId)).items.map(item => item.itemId)).toEqual(["next"]);
+      } finally { ok(s.close()); }
+    });
+
+    test("latest whole exchanges count against records but never optional history bytes", () => {
+      const { s } = create();
+      try {
+        ok(msg(s, "trigger", "c1", "initial"));
+        const turnId = begin(s).turn.turnId;
+        const assistant = call(s, turnId, "keep");
+        const result = ok(s.appendMessage(turnId, { role: "tool", callId: "keep", content: "z".repeat(8000) }));
+        ok(msg(s, "steer", "c1", "next"));
+        const steer = ok(s.takePending(turnId)).entries[0]!;
+        const limits = { ...contextLimits, maxReadBytes: 0, maxReadRecords: 3 };
+        const request = { turnId, channelId: "c1", limits, keepLatestWhole: ["echo"] };
+        const read = ok(s.readInferenceContext(request));
+        if ("code" in read) throw new Error(read.code);
+        expect(read.required.slice(1)).toEqual([assistant, result, steer]);
+        expect(read.optionalTurn).toEqual([]);
+        expect(ok(s.readInferenceContext({ ...request, limits: { ...limits, maxReadRecords: 2 } })))
+          .toEqual({ code: "context_limit" });
+        expect(ok(s.readInferenceContext({ ...request, keepLatestWhole: [] })))
+          .toMatchObject({ required: [{ itemId: "initial" }, { itemId: "next" }], optionalTurn: [] });
+      } finally { ok(s.close()); }
+    });
+
     test("inference overflows if complete policy evidence cannot fit", () => {
       const policyName = "é".repeat(4000);
       const config = { version: 1 as const, system: "test", model: { protocol: "scripted" as const, script: "fixture" },
