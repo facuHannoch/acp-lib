@@ -88,7 +88,8 @@ export interface ChannelControls {
 export interface PersistentSessionOptions {
   /** Session-owned resources can outlive a turn. */
   resources?: import("./execution.ts").ResourceLifecycle;
-  execution?: import("./execution.ts").ExecutionPort;
+  /** Command-only adapters supply run. File tools require the complete port. */
+  execution?: import("./execution.ts").ExecutionPort | Pick<import("./execution.ts").ExecutionPort, "run">;
   /** Harness-produced output only. Host references always go to FunctionExecutor. */
   results?: import("./tools.ts").HarnessResultStore;
   reminderClock?: import("./reminders.ts").ReminderClock;

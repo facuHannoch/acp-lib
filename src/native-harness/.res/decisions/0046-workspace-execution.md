@@ -29,6 +29,11 @@ Children inherit the environment minus managed credential references and names
 containing KEY, SECRET, TOKEN or PASSWORD. Agent `shell.keepEnv` lists names
 that override only the latter filter. Commands have the harness user's access.
 
+Open-time sizing depends on the stored path when a caller omits cwd. Let
+storage resolve an optional intake factory against the effective binding
+under ownership before recovery. A separate pre-open read could race another
+owner. Command-only assembly needs just the run method of the same port.
+
 ## Compatibility
 
 Amends 0012 and 0015. Physical format 11 layers workspace and job data over

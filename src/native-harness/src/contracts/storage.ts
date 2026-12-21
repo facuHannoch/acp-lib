@@ -61,8 +61,10 @@ export interface StorageOpenOptions {
   mode: "create" | "open";
   identity: StorageIdentity;
   /** Install before recovery. All takes and routine wake checks share this
-   * allowance for the open, defaulting to LEGACY_INTAKE_LIMITS. */
-  intake?: IntakeLimit;
+   * allowance for the open, defaulting to LEGACY_INTAKE_LIMITS. A factory
+   * receives the effective workspace under ownership before recovery, so
+   * an omitted cwd still sizes tools using the persisted binding. */
+  intake?: IntakeLimit | ((cwd: string | undefined) => IntakeLimit);
   /** Opt-in scripted identity check. Create persists identity.compatibilityKey
    * as scripted-jsonl-v1:<digest>:<systemHash>, with both hashes lowercase
    * 64-character hexadecimal SHA-256. The digest segment must equal this value.
