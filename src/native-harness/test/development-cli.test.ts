@@ -35,7 +35,7 @@ test("CLI creates fresh durable sessions and reopens by ID or database path", as
         };
         expect(view.base[0]?.content).toContain(loadInstructions("agent-demo").trimEnd());
         expect(view.base[0]?.content).toContain(loadInstructions("harness").trimEnd());
-        expect(view.tools.map(tool => tool.name)).toEqual(["current_time", "test_echo", "test_wait", "test_fail", "notify_channel", "shell", "read_tool_result"]);
+        expect(view.tools.map(tool => tool.name)).toEqual(["current_time", "test_echo", "test_wait", "test_fail", "notify_channel", "shell", "edit", "read_tool_result"]);
       }
       return status.sessionId;
     } finally {

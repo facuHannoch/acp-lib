@@ -1,3 +1,4 @@
+import { editDefinition, prepareEdit, workspaceProblem } from "./capabilities/tools/edit/index.ts";
 import { LEGACY_INTAKE_LIMITS } from "./contracts/input-limits.ts";
 import { prepareShell, runShell, shellDefinition, shellRefusal } from "./capabilities/tools/shell/index.ts";
 import { isCompatibleModel, type ManagedConfig } from "./contracts/config-permissions.ts";
@@ -132,7 +133,10 @@ export function createSession(options: SessionOptions): PersistentSession {
   const shell = store.cwd && options.execution && options.results ? {
     cwd: store.cwd, runner: options.execution, results: options.results, definition: shellDefinition(store.cwd),
   } : undefined;
-  const localTools = shell ? [shell.definition] : [];
+  const localTools: ToolDefinition[] = shell ? [shell.definition] : [];
+  const editor = store.cwd && options.execution && "read" in options.execution
+    ? { cwd: store.cwd, runner: options.execution } : undefined;
+  if (editor) localTools.push(editDefinition(editor.cwd));
   const sessionLimits = openLimits ? { ...openLimits }
     : { ...sessionOpenLimits({ ...options, config: owner.value,
     staticTools: [...options.staticTools ?? [], ...localTools] }, web), ...LEGACY_INTAKE_LIMITS };
@@ -198,7 +202,7 @@ export function createSession(options: SessionOptions): PersistentSession {
      * freezes it, so a retry of the request offers the same list. */
     const offer = (policies: readonly string[]): { tools: ToolDefinition[]; fixedToolCount?: number } => {
       const allowed = <T extends ToolDefinition>(tools: readonly T[]) => tools.filter(tool => toolDecision(config, policies, tool.name) !== "deny");
-      const builtins = allowed([...services.tools.filter(tool => customTool(tool) && tool.name !== "shell"), ...localTools, notifyChannelDefinition, ...sessionReminderDefinitions, ...web,
+      const builtins = allowed([...services.tools.filter(tool => customTool(tool) && tool.name !== "shell" && tool.name !== "edit"), ...localTools, notifyChannelDefinition, ...sessionReminderDefinitions, ...web,
         ...[...(options.mcpTools?.values() ?? [])].filter(tool => tool.available()).map(tool => tool.definition),
         ...((owner.value === undefined ? options.timelineTools : config.timelineTools) ? timelineDefinitions : [])]);
       const available = catalog?.offered() ?? { fixed: [], changeable: [] };
@@ -222,8 +226,12 @@ export function createSession(options: SessionOptions): PersistentSession {
     return runTurn({
       signal: port.signal, drainNotices: port.take, finish: port.finish, checkpoint: port.checkpoint, confirm: port.confirm,
       append,
-      dispatchTool(call, execute) {
+      async dispatchTool(call, execute) {
         const registration = catalog?.get(call.name), reader = call.name === READ_TOOL_RESULT;
+        const editCall = call.name === "edit";
+        const edit = editCall && editor && offered.has(call.name)
+          ? await prepareEdit(editor.runner, editor.cwd, call.arguments, limits.inlineBytes,
+            outside => toolDecision(config, policySnapshot(), call.name, outside), port.signal) : undefined;
         const shellCall = call.name === "shell";
         const prepared = shellCall && shell ? prepareShell(shell.cwd, call.arguments) : undefined;
         const retrieval = isTimelineTool(call.name), reminder = isReminderTool(call.name), webName = isWebTool(call.name);
@@ -234,12 +242,20 @@ export function createSession(options: SessionOptions): PersistentSession {
         let policies: readonly string[];
         return dispatchWithPolicy({ channel: turn.channelId, turnId: turn.turnId, call,
           signal: port.signal, suspension: port.suspensionSignal, approvals, beforeDispatch: options.beforeToolDispatch,
-          approval: prepared && "args" in prepared ? { command: prepared.args.command, cwd: prepared.args.cwd } : undefined,
-          decide: () => toolDecision(config, policies = policySnapshot(), call.name),
+          approval: edit?.approval ?? (prepared && "args" in prepared ? { command: prepared.args.command, cwd: prepared.args.cwd } : undefined),
+          decide: () => toolDecision(config, policies = policySnapshot(), call.name, edit?.outsideWorkspace),
           // Catalog tools and the reader must have been offered by this request,
           // still be available, and carry arguments their definition accepts.
-          ...(registration || reader || shellCall || retrieval || reminder || webName || mcpName ? { refuse: () => {
+          ...(registration || reader || editCall || shellCall || retrieval || reminder || webName || mcpName ? { refuse: () => {
             if (!offered.has(call.name)) return { code: "tool_unavailable", detail: "it was not offered for this request" };
+            if (editCall) {
+              if (!editor || !edit) return { code: "tool_unavailable", detail: "No editor is bound" };
+              const problem = edit.problem ?? workspaceProblem(editor.cwd);
+              if (problem) return { code: problem.code, detail: problem.message };
+              if (!edit.approval && toolDecision(config, policySnapshot(), call.name, edit.outsideWorkspace) === "ask")
+                return { code: "stale", detail: "Policy changed. Retry for approval." };
+              return undefined;
+            }
             if (shellCall) return prepared && shell ? shellRefusal(shell.cwd, prepared)
               : { code: "tool_unavailable", detail: "No workspace is bound" };
             if (mcpName) {
@@ -264,7 +280,8 @@ export function createSession(options: SessionOptions): PersistentSession {
             const problem = schemaProblem(registration.parameters, JSON.parse(call.arguments));
             return problem ? { code: "invalid_arguments", detail: problem } : undefined;
           } } : {}),
-          execute: prepared && "args" in prepared && shell ? (_call, signal) =>
+          execute: edit?.execute ? (_call, signal) => edit.execute!(signal ?? port.signal)
+          : prepared && "args" in prepared && shell ? (_call, signal) =>
             runShell(shell.runner, shell.results, prepared.args, { channel: turn.channelId, invocationId: id },
               limits.inlineBytes, signal ?? port.signal)
           : mcp ? async (_call, signal) => {
@@ -292,9 +309,11 @@ export function createSession(options: SessionOptions): PersistentSession {
               catch (error) { return JSON.stringify({ ok: false, error: String(error) }); }
             } : execute,
           recordSkip: (content, code) => {
+            if (edit) content = JSON.stringify({ ...JSON.parse(content), outsideWorkspace: edit.outsideWorkspace,
+              ...(edit.problem?.code === code ? edit.problem : {}) });
             append({ role: "tool", callId: call.id, content, outcome: { status: "skipped", code }, ...(webName ? { webNoDispatch: true as const } : {}) });
             // Built-in tools keep their event stream as it was: a skip is silent.
-            if (registration || reader || shellCall || retrieval || reminder || webName || mcpName) emit({ channel: turn.channelId, ...(recorded ? { revision: recorded.revision } : {}),
+            if (registration || reader || editCall || shellCall || retrieval || reminder || webName || mcpName) emit({ channel: turn.channelId, ...(recorded ? { revision: recorded.revision } : {}),
               event: { type: "tool_call", turnId: String(turn.turnId), id: call.id, name: call.name, status: "skipped", output: content, invocationId: id } });
           },
           mark: () => {
@@ -374,7 +393,7 @@ export function createSession(options: SessionOptions): PersistentSession {
     }
     return current;
   };
-  const tools = catalog || shell ? toolControls() : undefined;
+  const tools = catalog || shell || editor ? toolControls() : undefined;
   function toolControls(): ToolControls {
     const book = catalog ?? createToolCatalog({ catalog: [] }, []);
     const waiting = () => new Set(approvals.waiting().map(request => invocationId(request.turnId, request.toolCallId)));

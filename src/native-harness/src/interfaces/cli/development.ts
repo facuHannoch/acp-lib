@@ -1,3 +1,5 @@
+import { fileOperations } from "../../runtime/execution/files.ts";
+import { editDefinition } from "../../capabilities/tools/edit/index.ts";
 import { readToolResultDefinition } from "../../capabilities/tools/runtime/catalog.ts";
 import { bashRunner } from "../../runtime/execution/bash.ts";
 import { shellDefinition } from "../../capabilities/tools/shell/index.ts";
@@ -127,7 +129,7 @@ export async function openDevelopment(options: DevelopmentOptions) {
   let webTools = creating ? makeWebTools() : undefined;
   let openLimits: ReturnType<typeof sessionOpenLimits> | undefined;
   const intake = (workspace?: string) => openLimits = sessionOpenLimits({ systemPrompt, config: managedConfig,
-    staticTools: workspace ? [...tools, shellDefinition(workspace)] : tools }, openWebDefinitions(managedConfig ?? {}, webEgress));
+    staticTools: workspace ? [...tools, shellDefinition(workspace), editDefinition(workspace)] : tools }, openWebDefinitions(managedConfig ?? {}, webEgress));
   const opened = adapter.open({ intake, mode: options.database && !options.create ? "open" : "create",
     cwd: options.cwd, identity: { sessionId, compatibilityKey }, config: managedConfig, requiredScriptDigest: script?.modelDigest });
   if (!opened.ok) { if (tempMedia) rmSync(tempMedia, { recursive: true, force: true }); throw new Error(`Cannot open session storage (${opened.error.code}): ${opened.error.message}`); }
@@ -150,14 +152,14 @@ export async function openDevelopment(options: DevelopmentOptions) {
     }
 
     let session: PersistentSession;
-    const inspection = createInspection(systemPrompt, [...tools, ...(storage.cwd ? [shellDefinition(storage.cwd), readToolResultDefinition] : []), ...(webTools ?? []).map(value => value.definition),
+    const inspection = createInspection(systemPrompt, [...tools, ...(storage.cwd ? [shellDefinition(storage.cwd), editDefinition(storage.cwd), readToolResultDefinition] : []), ...(webTools ?? []).map(value => value.definition),
       ...[...(mcp?.bindings.values() ?? [])].map(value => value.definition)], storage, options.database ?? "memory",
       turnId => session.tools?.invocations(turnId) ?? [], webUnavailable(managedConfig ?? {}, webEgress));
     const captureScript = (options.environment ?? process.env).HARNESS_CAPTURE_SCRIPT_REQUESTS === "1";
     if (execution.value) results = createResultStore(options.mediaRoot || !options.database
       ? join(dirname(mediaRoot), "results") : `${options.database}.results`, sessionId);
     session = createSession({
-      execution: storage.cwd && execution.value ? bashRunner(managedConfig, environment) : undefined,
+      execution: storage.cwd && execution.value ? { ...fileOperations, ...bashRunner(managedConfig, environment) } : undefined,
       systemPrompt, storage, results, openLimits, config: managedConfig, imageInput, webTools, mcpTools: mcp?.bindings, captureContext: (!script || captureScript) ? inspection.capture : undefined,
       observeModelCall: inspection.modelCall,
       configureTurn(turn) {
