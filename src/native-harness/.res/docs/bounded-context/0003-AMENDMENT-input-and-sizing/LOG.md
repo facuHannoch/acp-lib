@@ -107,3 +107,14 @@ applied, including M3 split into kernel, storage and interface commits.
 - Boundaries and focused suite reported 110 pass, 0 fail across six files
   including six expected M2 failures. Retested boundaries and attachment
   input after typing the 200 KiB fixture. Typecheck and diff checks passed.
+
+## 2026-12-21 13:57 (UTC-3) · cod1 · M1 prerequisite contract
+
+- Added optional ModelRequest.bytesPerToken to decision 0045 and the frozen
+  request contract. The adapter's second preflight and retries must use the
+  ratio from the build even when a concurrent channel updates calibration.
+  It stays out of portable configuration and provider request captures.
+- Boundaries, input-sizing-contract, model-context-budget and model-stream-adapter
+  passed (13 tests), including structuredClone and byte-identical bodies and
+  captures for OpenRouter and compatible requests. Typecheck and diff checks
+  passed. Awaiting review before dependent changes.

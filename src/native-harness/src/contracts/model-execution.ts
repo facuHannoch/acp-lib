@@ -5,6 +5,12 @@ import type { StorageResult, TimelineEntry } from "./storage.ts";
 export interface ModelRequest { messages: readonly Message[]; tools: readonly ToolDefinition[];
   /** Omit the request and response payload from routine captures. */
   privateApprovalContext?: true;
+  /** Finite text sizing ratio in [MIN_BYTES_PER_TOKEN, MAX_BYTES_PER_TOKEN].
+   * Defaults to BYTES_PER_TOKEN (4). Frozen with this request for the adapter's
+   * second preflight and every transient retry. Usage calibration and context
+   * overflow adjustments affect only the next request built. Every provider
+   * client omits this field from wire requests and request captures. */
+  bytesPerToken?: number;
   /** Effective managed budget for this immutable request. */
   contextBudget?: import("./config-permissions.ts").ModelContextBudget;
   /** IDs first included at this inference boundary, in take order. The first

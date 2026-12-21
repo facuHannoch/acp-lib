@@ -28,6 +28,7 @@ transport admission from request fitting as specified in
   Successful text-only usage sets the next session/model ratio, clamped to
   2–6. Keep image accounting, margin and request byte cap. Scripted models
   accept portable profiles and can simulate provider context rejection.
+  Freeze `ModelRequest.bytesPerToken` for adapter preflight and retries.
 - Rejection ends the call. Once per turn lower the ratio to at most rejected
   bytes divided by window tokens (floor of two). Only send a smaller rebuild
   as a new call with separate ID, capture and deadline. Otherwise or on repeat

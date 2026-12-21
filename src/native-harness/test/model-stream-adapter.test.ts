@@ -1,7 +1,31 @@
 import { expect, test } from "bun:test";
-import { openRouterAttempt } from "../src/capabilities/model/openrouter-stream.ts";
+import type { ModelRequest } from "../src/contracts/model-execution.ts";
+import { openAICompatibleAttempt, openRouterAttempt } from "../src/capabilities/model/openrouter-stream.ts";
 import { scriptedAttempt } from "../src/capabilities/model/scripted.ts";
 import { createHash } from "node:crypto";
+
+test("the frozen sizing ratio survives cloning and stays out of provider bodies and captures", async () => {
+  const base: ModelRequest = { messages: [{ role: "user", content: "café" }], tools: [],
+    contextBudget: { contextWindowTokens: 16384 } };
+  const cloned = structuredClone<ModelRequest>({ ...base, bytesPerToken: 3.75 });
+  expect(cloned.bytesPerToken).toBe(3.75);
+  const wire: string[] = [], captures: string[] = [];
+  const fetcher = (async (_url, init) => {
+    wire.push(String(init?.body));
+    return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n');
+  }) as typeof fetch;
+  const capture = (body: string) => captures.push(body);
+  for (const attempt of [openRouterAttempt("secret", "model", fetcher, capture),
+    openAICompatibleAttempt("https://fixture.invalid", "model", undefined, fetcher, capture)]) {
+    wire.length = captures.length = 0;
+    for (const request of [base, cloned])
+      expect((await Array.fromAsync(attempt(request, new AbortController().signal))).at(-1)?.type).toBe("response");
+    expect(wire).toHaveLength(2);
+    expect(wire[1]).toBe(wire[0]);
+    expect(wire[1]).not.toContain("bytesPerToken");
+    expect(captures).toEqual(wire);
+  }
+});
 
 test("provider fragments assemble one tool call and usage before terminal", async () => {
   const chunks = [
