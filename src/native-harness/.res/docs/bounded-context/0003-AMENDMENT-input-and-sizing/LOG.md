@@ -159,3 +159,24 @@ their static tools; custom callers get open-known tools only.
   ContextLimits literals. No reader behavior changed in this commit.
 - Based on 48951ef4 including shell M1. Boundaries, input-sizing-contract
   and model-context-budget passed (8 tests), as did typecheck and diff checks.
+
+## 2026-12-21 14:19 (UTC-3) · cod1 · M2 intake and storage reads
+
+- 20607173 passes intake to memory and SQLite recovery alongside shell M1's
+  cwd. Routine eligibility, alarms and boundary takes use the open allowance.
+  Export projects the legacy wake on the copy, leaving the live alarm intact.
+- d99e3451 and 1a68040f separate policy evidence from optional history and
+  exempt newly taken rows from record counts. All six M0 expected failures
+  now run as ordinary conformance tests. Both adapters read an intact 200 KiB
+  input and required flagged exchanges with zero history headroom.
+- 2732b544 and 6ce4a91c size the largest synchronous policy offer before
+  recovery. The entry point coordinates model, policy and tool definitions
+  in index.ts (418 lines) to keep these dependencies out of context and
+  storage. MCP discovery stays after open. The retention flag stays out of
+  MCP discovery byte limits, checkpoint identity and provider serialization.
+- AC4 and AC6 verified including a full take at ratio 2, history beyond
+  256 KiB, a large late MCP offer, long tool turns, guard recovery and zero
+  history. A calendar proof timed out under concurrent typechecks. Sequential
+  rerun passed all 205 tests in 21 files, including boundaries, storage,
+  workspace, reminders, MCP and web. Hub stdio fixture passed (49 checks).
+  Harness and root typechecks and diff checks passed. Awaiting M2 review.
