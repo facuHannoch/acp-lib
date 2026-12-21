@@ -155,9 +155,9 @@ test("each inference offers built-ins, then fixed entries, then changeable ones,
     s.session.tools!.revoke("send"); s.session.tools!.remove("extra");
     s.send("a", "again"); await until(() => s.ended("a", 2), "second turn");
     expect(s.requests[1]!.tools).toEqual(["echo", "notify_channel", "schedule_reminder", "list_reminders", "cancel_reminder", "alpha", "zeta", "read_tool_result"]);
-    // A turn whose input carries a stricter policy sees only what that policy does not deny.
+    // The scoped reader remains offered even under the strict deny fallback.
     s.send("b", "hello", "strict"); await until(() => s.ended("b"), "strict turn");
-    expect(s.requests[2]!.tools).toEqual(["alpha"]);
+    expect(s.requests[2]!.tools).toEqual(["alpha", "read_tool_result"]);
   } finally { s.close(); }
 });
 

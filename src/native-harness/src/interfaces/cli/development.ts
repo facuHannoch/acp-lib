@@ -1,3 +1,4 @@
+import { createResultStore } from "../../capabilities/tools/runtime/result-store.ts";
 import { resolveServiceEgress } from "../../capabilities/tools/web/service-egress.ts";
 import { openMcpRegistry } from "../../capabilities/tools/mcp/registry.ts";
 import { createWebRegistry, directWebFetch, openWebDefinitions, webUnavailable } from "../../capabilities/tools/web/registry.ts";
@@ -129,6 +130,7 @@ export async function openDevelopment(options: DevelopmentOptions) {
   const storage = opened.value;
   let mcp: Awaited<ReturnType<typeof openMcpRegistry>> | undefined;
   let attachments: ReturnType<typeof createManagedAttachmentService> | undefined;
+  let results: ReturnType<typeof createResultStore> | undefined;
   try {
     const execution = storage.executionCompatible();
     if (!execution.ok) throw new Error(execution.error.message);
@@ -148,8 +150,10 @@ export async function openDevelopment(options: DevelopmentOptions) {
       ...[...(mcp?.bindings.values() ?? [])].map(value => value.definition)], storage, options.database ?? "memory",
       turnId => session.tools?.invocations(turnId) ?? [], webUnavailable(managedConfig ?? {}, webEgress));
     const captureScript = (options.environment ?? process.env).HARNESS_CAPTURE_SCRIPT_REQUESTS === "1";
+    if (execution.value) results = createResultStore(options.mediaRoot || !options.database
+      ? join(dirname(mediaRoot), "results") : `${options.database}.results`, sessionId);
     session = createSession({
-      systemPrompt, storage, openLimits, config: managedConfig, imageInput, webTools, mcpTools: mcp?.bindings, captureContext: (!script || captureScript) ? inspection.capture : undefined,
+      systemPrompt, storage, results, openLimits, config: managedConfig, imageInput, webTools, mcpTools: mcp?.bindings, captureContext: (!script || captureScript) ? inspection.capture : undefined,
       observeModelCall: inspection.modelCall,
       configureTurn(turn) {
         const model = observeModel(inspection, turn.channelId, onRequest => {
@@ -193,10 +197,10 @@ export async function openDevelopment(options: DevelopmentOptions) {
       session, inspection, attachments, imageInput, storage: options.database ?? "memory",
       /** The session as local clients use it: acceptance also refreshes the inspector. */
       local: { agent: observed.agent, subscribe: session.subscribe },
-      async close() { if (mcp) await mcp.close(); session.reminders?.releaseTimer(); observed.stop(); attachments?.close(); const closed = storage.close(); if (tempMedia) rmSync(tempMedia, { recursive: true, force: true }); if (!closed.ok) throw new Error(`Cannot close session storage (${closed.error.code}): ${closed.error.message}`); },
+      async close() { if (mcp) await mcp.close(); session.reminders?.releaseTimer(); observed.stop(); results?.close(); attachments?.close(); const closed = storage.close(); if (tempMedia) rmSync(tempMedia, { recursive: true, force: true }); if (!closed.ok) throw new Error(`Cannot close session storage (${closed.error.code}): ${closed.error.message}`); },
     };
   } catch (error) {
-    const rollback = [() => mcp?.close(), () => attachments?.close(), () => storage.close(),
+    const rollback = [() => results?.close(), () => mcp?.close(), () => attachments?.close(), () => storage.close(),
       () => { if (tempMedia) rmSync(tempMedia, { recursive: true, force: true }); }];
     for (const cleanup of rollback) {
       try { await cleanup(); } catch { /* Preserve the original startup failure. */ }

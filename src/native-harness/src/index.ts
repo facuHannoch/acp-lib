@@ -26,7 +26,7 @@ import { toolDecision } from "./governance/policy/resolve.ts";
 import type { Message, ToolDefinition } from "./contracts/loop.ts";
 import type { ControlResult, ToolControls } from "./contracts/session.ts";
 import type { FunctionExecutor, ToolAvailability, TurnPhase } from "./contracts/tools.ts";
-import { READ_TOOL_RESULT, createToolCatalog, readToolResultDefinition } from "./capabilities/tools/runtime/catalog.ts";
+import { READ_TOOL_RESULT, reservedResultTools, createToolCatalog, readToolResultDefinition } from "./capabilities/tools/runtime/catalog.ts";
 import { CallbackLost, TOOL_LIMITS, readResult, runFunction } from "./capabilities/tools/runtime/functions.ts";
 import { findInvocation, invocationId, turnInvocations } from "./capabilities/tools/runtime/invocations.ts";
 import { schemaProblem } from "./util/schema.ts";
@@ -59,7 +59,7 @@ function sizingArguments(model?: ManagedConfig["model"]) {
   }] as const;
 }
 
-const customTool = (tool: ToolDefinition) => tool.name !== "notify_channel" && !isTimelineTool(tool.name)
+const customTool = (tool: ToolDefinition) => tool.name !== READ_TOOL_RESULT && tool.name !== "notify_channel" && !isTimelineTool(tool.name)
   && !isReminderTool(tool.name) && !isWebTool(tool.name) && !tool.name.startsWith("mcp__");
 const definition = ({ name, description, parameters }: ToolDefinition): ToolDefinition => ({ name, description, parameters });
 
@@ -147,7 +147,7 @@ export function createSession(options: SessionOptions): PersistentSession {
   const catalogInput = options.catalog ?? ((options.webTools?.length || options.mcpTools?.size) ? { catalog: [] } : undefined);
   const revoked = catalogInput ? store.readRevokedTools() : undefined;
   if (revoked && !revoked.ok) throw new Error(revoked.error.message);
-  if (options.catalog?.catalog.some(tool => isTimelineTool(tool.name) || isReminderTool(tool.name) || isWebTool(tool.name) || tool.name.startsWith("mcp__"))) throw new Error("Native tool names are reserved");
+  if (options.catalog?.catalog.some(tool => reservedResultTools.some(name => name === tool.name) || isTimelineTool(tool.name) || isReminderTool(tool.name) || isWebTool(tool.name) || tool.name.startsWith("mcp__"))) throw new Error("Native tool names are reserved");
   const catalog = catalogInput ? createToolCatalog(catalogInput, revoked?.value ?? []) : undefined;
   const limits = { ...TOOL_LIMITS, ...options.toolLimits };
   let executor: FunctionExecutor | undefined;
@@ -181,9 +181,9 @@ export function createSession(options: SessionOptions): PersistentSession {
       const builtins = allowed([...services.tools.filter(customTool), notifyChannelDefinition, ...sessionReminderDefinitions, ...web,
         ...[...(options.mcpTools?.values() ?? [])].filter(tool => tool.available()).map(tool => tool.definition),
         ...((owner.value === undefined ? options.timelineTools : config.timelineTools) ? timelineDefinitions : [])]);
-      if (!catalog) { offered = new Set(builtins.map(tool => tool.name)); return { tools: [...builtins] }; }
-      const available = catalog.offered();
-      const fixed = [...builtins, ...allowed(available.fixed).map(definition), ...allowed([readToolResultDefinition])];
+      if (!catalog && !builtins.some(tool => tool.name === "shell")) { offered = new Set(builtins.map(tool => tool.name)); return { tools: [...builtins] }; }
+      const available = catalog?.offered() ?? { fixed: [], changeable: [] };
+      const fixed = [...builtins, ...allowed(available.fixed).map(definition), readToolResultDefinition];
       const tools = [...fixed, ...allowed(available.changeable).map(definition)];
       offered = new Set(tools.map(tool => tool.name));
       return { tools, fixedToolCount: fixed.length };
@@ -203,7 +203,7 @@ export function createSession(options: SessionOptions): PersistentSession {
       signal: port.signal, drainNotices: port.take, finish: port.finish, checkpoint: port.checkpoint, confirm: port.confirm,
       append,
       dispatchTool(call, execute) {
-        const registration = catalog?.get(call.name), reader = !!catalog && call.name === READ_TOOL_RESULT;
+        const registration = catalog?.get(call.name), reader = call.name === READ_TOOL_RESULT;
         const retrieval = isTimelineTool(call.name), reminder = isReminderTool(call.name), webName = isWebTool(call.name);
         const mcpName = call.name.startsWith("mcp__"), mcp = options.mcpTools?.get(call.name);
         const web = options.webTools?.find(value => value.definition.name === call.name);
@@ -257,7 +257,7 @@ export function createSession(options: SessionOptions): PersistentSession {
             return runFunction({ executor, registration, limits, signal: signal ?? port.signal, defaultDeadlineMs: catalog!.defaultDeadlineMs,
               request: { invocationId: id, sessionId: identity.value.sessionId, channel: turn.channelId, turnId: String(turn.turnId),
                 tool: call.name, handler: registration.handler, policyNames: policies.filter(name => name !== "__legacy_allow"), arguments: JSON.parse(call.arguments) } });
-          } : reader ? (_call, signal) => readResult({ executor, view: read(), channel: turn.channelId, arguments: call.arguments, limits, signal: signal ?? port.signal })
+          } : reader ? (_call, signal) => readResult({ executor, results: options.results, view: read(), channel: turn.channelId, arguments: call.arguments, limits, signal: signal ?? port.signal })
             : call.name === "notify_channel" ? async () => {
               try { return JSON.stringify(executeNotice(JSON.parse(call.arguments), (channelId, text) =>
                 agent.notify({ channelId, text, fromChannelId: turn.channelId, sourceTurnId: turn.turnId }))); }

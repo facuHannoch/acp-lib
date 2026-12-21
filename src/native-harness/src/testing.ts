@@ -1,3 +1,4 @@
+import { createResultStore } from "./capabilities/tools/runtime/result-store.ts";
 import { createInspection } from "./interfaces/inspector/state.ts";
 import { inspectorProjection, managedInspector } from "./interfaces/inspector/managed.ts";
 import type { InspectorBinding } from "./interfaces/inspector/config.ts";
@@ -16,7 +17,7 @@ import { webDefinitions } from "./capabilities/tools/web/definitions.ts";
 import { compatibleInferenceKey } from "./runtime/config/inference-key.ts";
 import { wallReminderClock } from "./runtime/reminder-timer.ts";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync, mkdirSync, existsSync, rmdirSync, appendFileSync } from "node:fs";
 import { createSession, sessionOpenLimits } from "./index.ts";
@@ -190,6 +191,7 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
     }) : opened.value;
     let mcp: Awaited<ReturnType<typeof openMcpRegistry>> | undefined;
     let attachments: ReturnType<typeof createManagedAttachmentService> | undefined;
+    let results: ReturnType<typeof createResultStore> | undefined;
     try {
       const execution = storage.executionCompatible();
       if (!execution.ok) throw new Error(execution.error.message);
@@ -242,7 +244,9 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
           }
         };
       }
+      if (execution.value) results = createResultStore(join(paths?.directory ?? dirname(noSidecar), "results"), sessionId);
       const session = createSession({
+        results,
         ...(script && options.reminderTime !== undefined && Number.isSafeInteger(options.reminderTime)
           ? { reminderClock: { ...wallReminderClock, now: () => options.reminderTime! } } : {}),
         ...(options.requests || inspection ? { captureContext: capture => {
@@ -322,12 +326,12 @@ export function createScriptedServer(options: ScriptedServerOptions = {}) {
         } });
         return { model, tools: [echoDefinition, recordDefinition, holdDefinition], executeTool };
       } });
-      return { session, cwd: storage.cwd, config, imageInput, inspector, ...(Object.keys(unavailable).length ? { webUnavailable: unavailable } : {}), ...(mcp ? { mcpStatus: mcp.status, stopMcp: mcp.close } : {}), ...(attachments ? { attachments } : {}), close() { void mcp?.close(); attachments?.close(); opened.value.close(); }, commitConfig() {
+      return { session, cwd: storage.cwd, config, imageInput, inspector, ...(Object.keys(unavailable).length ? { webUnavailable: unavailable } : {}), ...(mcp ? { mcpStatus: mcp.status, stopMcp: mcp.close } : {}), ...(attachments ? { attachments } : {}), close() { void mcp?.close(); results?.close(); attachments?.close(); opened.value.close(); }, commitConfig() {
         const saved = storage.saveConfig(config);
         if (!saved.ok && saved.error.code !== "incompatible") throw new SessionOpenError("storage_failure", saved.error.message);
       }, exportArchive: () => storage.exportArchive() };
     } catch (error) {
-      for (const cleanup of [() => mcp?.close(), () => attachments?.close(), () => opened.value.close()]) {
+      for (const cleanup of [() => results?.close(), () => mcp?.close(), () => attachments?.close(), () => opened.value.close()]) {
         try { await cleanup(); } catch { /* Preserve the original startup failure. */ }
       }
       throw error;
