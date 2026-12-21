@@ -281,7 +281,51 @@ A notice to a channel that has never received a message is refused with an actio
 - `tools/testing/` contains offline fixture tools such as echo, record and hold.
 - `tools/runtime/` contains catalog validation and availability, execution of
   host callbacks, and invocation inspection. It also implements
-  `read_tool_result` for paged reads of a host tool's stored result.
+  `read_tool_result` for paged reads of a stored result, from the host or the
+  harness's own result store.
+- `capabilities/tools/shell/` and `capabilities/tools/edit/` contain `shell`,
+  `shell_job` and `edit`. The Bash runner and file operations they use live in
+  `runtime/execution/`.
+
+## Workspace, shell and edit
+
+A session can be bound to a workspace directory
+([decisions 0046–0048](.res/decisions/0046-workspace-execution.md),
+[spec](.res/docs/shell-execution/0001-DESIGN/SPEC.md)). Pass an absolute `cwd`
+on an executable `session/create` or `session/open`; the CLI uses
+`start --cwd <directory>` and binds the current directory when it creates a
+session. Omitting `cwd` keeps the saved binding. The binding is machine-local:
+it is stored as storage format 11, left out of exports, and older harness
+versions refuse to open it. Views report `workspace: { cwd, available }`.
+acp-client passes `conversationDefaults.cwd`.
+
+A bound session offers:
+
+- `shell`: runs a Bash command in its own process group in the workspace, or in
+  a `cwd` resolved from it. Foreground calls time out after two minutes unless
+  `timeoutMs` is set. The result shows the exit status and the head and tail of
+  each stream within 16 KiB; larger output is saved for `read_tool_result`, with
+  its file path. `background: true` starts a tracked job with no default
+  timeout and returns its ID.
+- `shell_job`: status, output (a result ID) or cancellation of a job from the
+  same channel. A finished job sends a completion notice to that channel as
+  `job:<id>`. After a restart, unfinished jobs are reported `uncertain` and
+  never run again.
+- `edit`: ordered exact (or whole-line whitespace-tolerant) replacements in one
+  UTF-8 file up to 1 MiB, written atomically. The approval shows a unified diff.
+  If the file changes after approval the call fails as `stale`.
+- `read_tool_result`: byte pages, or literal `pattern` matches with
+  `ignore_case`, of the calling channel's stored results.
+
+`shell` and `edit` ask for approval unless a policy names them; the policy
+fallback does not apply. `outsideWorkspace` (default ask) adds a check for edit
+paths outside the workspace after resolving symlinks. Commands run with the
+harness user's access and inherit its environment, minus managed credentials
+and names containing `KEY`, `SECRET`, `TOKEN` or `PASSWORD`; `shell.keepEnv`
+keeps named variables. Suspending, deleting a channel, stopping or replacing the
+session cancels its jobs, and suspension completes only once they have stopped.
+If the harness process dies, a watcher kills the command's process group.
+See [business rules](.res/docs/BUSINESS_RULES.md#shell-and-edit) for the defaults.
 
 ## Debug tools
 

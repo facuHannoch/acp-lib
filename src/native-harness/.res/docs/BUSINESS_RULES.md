@@ -113,21 +113,24 @@ active inference without the generic tool-result string shortening.
 
 ## Shell and edit
 
-**Proposed** by [shell execution](shell-execution/0001-DESIGN/SPEC.md), revision 4.
+**Implemented locally** by [shell execution](shell-execution/0001-DESIGN/SPEC.md) M1–M6 at `d226eb24`. Hub acceptance is pending a release.
 
-| Rule | Proposal | Why |
+| Rule | Behavior | Why |
 | --- | --- | --- |
 | Long output | The harness stores full output in its own file store and returns head and tail with a result ID. `read_tool_result` reads it (offset, length, `pattern`) without approval, scoped to the channel. With `shell`, the file path is also given. May be revisited. | OpenCode, Claude Code and Pi do this. Reading through `shell` alone would prompt on every read and expose output across channels. |
 | Output view | Head and tail of each stream within the 16 KiB inline result limit. The latest `shell` and `read_tool_result` results reach the model uncut. | About 4,000 tokens fits small budgets; `pattern` finds the rest. OpenCode, Pi and Hermes show about 50 KB. |
 | Reading stored output | `read_tool_result` and `shell_job` are always allowed. `pattern` is a literal string. | They only touch the calling channel's own results. Literal matching avoids slow regular expressions. |
-| Output retention | 7 days, then `result_expired`. | OpenCode keeps tool output for 7 days. |
-| Default decision | `shell` and `edit` ask unless a policy names them. The policy fallback, allow or deny, does not apply: only an explicit `tools.shell` or `tools.edit` entry of `deny` hides them, and only `allow` skips the prompt. Code: `governance/policy/resolve.ts` (`shell` since M3). | Claude Code and Codex ask first. Legacy allow-all configs must not silently run commands. A deny-all fallback still offers them with approval, so a policy that must never run commands names them. |
+| Output retention | 7 days, then `result_expired`. Code: `capabilities/tools/runtime/result-store.ts`. | OpenCode keeps tool output for 7 days. |
+| Default decision | `shell` and `edit` ask unless a policy names them. The policy fallback, allow or deny, does not apply: only an explicit `tools.shell` or `tools.edit` entry of `deny` hides them, and only `allow` skips the prompt. Code: `governance/policy/resolve.ts`. | Claude Code and Codex ask first. Legacy allow-all configs must not silently run commands. A deny-all fallback still offers them with approval, so a policy that must never run commands names them. |
 | Outside the workspace | `outsideWorkspace` defaults to ask. It applies to `edit` paths, and to attachment tool source and destination paths when those tools land, after resolving symlinks; the stricter of it and the tool decision wins. It does not apply to `shell`. | Catches mistakes without blocking. Shell paths can't be checked without a sandbox. |
 | Subprocess environment | Inherit, minus harness credentials and names containing `KEY`, `SECRET`, `TOKEN` or `PASSWORD`. `shell.keepEnv` names variables to keep. | Real tools need the user's environment. Secrets stay out unless named; values never cross the protocol. |
 | Workspace change | Only an executable open sets `cwd`. A view open with a different one is `invalid_state`. Not exported. | Matches today's open rules; the directory is machine-specific. |
 | Background jobs after restart | Reported `uncertain`, never relaunched. | Processes don't survive the harness. |
 | Edit file size | Reject files over 1 MiB and binary files. | Exact-string edits on larger files are unreliable and costly to diff. |
-| Foreground timeout | Two minutes unless the call sets `timeoutMs`. | Matches common defaults; long work goes to background jobs. |
+| Foreground timeout | Two minutes unless the call sets `timeoutMs`. Code: `capabilities/tools/shell/index.ts`. | Matches common defaults; long work goes to background jobs. |
+| Background timeout | None unless the call sets `timeoutMs`. The approval shows `background` and the effective `timeoutMs` (`null` for none). | Long-running work such as servers and watchers is the point of a job; the approver sees it will outlive the turn. |
+| Lifecycle | Suspension, channel deletion, stop and replacement cancel jobs. Suspension stays `suspending` until cleanup is confirmed, even past a control deadline. Code: `capabilities/tools/shell/jobs.ts`, `kernel/channels.ts`. | A suspended session must not keep running commands. |
+| Owner loss | A watcher process kills the command's process group if the harness dies, for foreground and background commands. Code: `runtime/execution/bash.ts`. | Detached groups otherwise outlive a crashed harness. |
 
 ## Web search and fetch
 
