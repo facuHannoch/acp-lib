@@ -85,7 +85,8 @@ tradeoffs alongside the specs that own them.
 
 ## Release 0.13.16e-alpha.1
 
-Prepared 2026-12-22 by harneus-b on `aiagent/harneus-b`, with `c` (`d0c86f03`,
+Published 2026-12-22 04:44 UTC as `0.13.16-e-alpha.1` (npm tag `alpha`) from
+`edc9c9b2`, pushed to `c` and `aiagent/harneus-b`. Prepared by harneus-b with `c` (`d0c86f03`,
 tool failure text and the compiled undici import) merged in. Adds to
 0.13.15-e-alpha.2:
 
