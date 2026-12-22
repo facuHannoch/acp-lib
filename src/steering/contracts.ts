@@ -17,8 +17,8 @@ export type PromptDelivery = "steer" | "queue";
 /** Identifies one prompt. A turn can take several messages with distinct ids. */
 export type PendingMessageId = string;
 
-/** Why a pending message was delivered when it was. */
-export type MessageDeliveryVia = "tool_boundary" | "interrupt" | "turn_end" | "stall";
+/** Why a pending message was delivered. Backend take associates the message with a backend-scheduled turn. */
+export type MessageDeliveryVia = "tool_boundary" | "interrupt" | "turn_end" | "stall" | "backend_take";
 
 /** Why a turn was cancelled. Reported only when the turn really ended cancelled. */
 export type PromptEndedBy = "steer" | "interrupt" | "stalled" | "error";
@@ -58,10 +58,10 @@ export type MessageEvent =
     }
   | {
       readonly kind: "message_delivered";
-      /** Every message sent in the prompt, in order. One id unless several were combined. */
+      /** The messages delivered together, in order. */
       readonly ids: readonly PendingMessageId[];
       readonly via: MessageDeliveryVia;
-      /** The operation id of the prompt (equals the first id). */
+      /** The operation id of the turn that took the messages. */
       readonly turnId: string;
     }
   | { readonly kind: "message_withdrawn"; readonly id: PendingMessageId }

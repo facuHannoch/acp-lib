@@ -25,6 +25,12 @@ test("stdio reports native item receipts to the owning conversation", async () =
     const [first, second] = await Promise.all([original, steered]);
     expect(second.operationId).toBe(first.operationId);
     expect(second.status).toBe("completed");
+    const delivery = aliceEvents.findIndex(event => event.kind === "message_delivered" && event.ids.includes(steered.id));
+    expect(delivery).toBeGreaterThanOrEqual(0);
+    expect(aliceEvents[delivery]).toEqual({
+      kind: "message_delivered", ids: [steered.id], via: "backend_take", turnId: first.operationId,
+    });
+    expect(delivery).toBeLessThan(aliceEvents.findIndex(event => event.kind === "turn_completed"));
     expect(aliceEvents.filter(event => event.kind === "items_receipt")).toEqual([
       { kind: "items_receipt", turnId: first.operationId, itemIds: [original.id], milestone: "delivered" },
       { kind: "items_receipt", turnId: first.operationId, itemIds: [original.id], milestone: "seen" },

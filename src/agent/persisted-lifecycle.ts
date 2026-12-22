@@ -217,7 +217,8 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
       agentSessionId: this.agent.id,
       agentConversationId: this.conversationId,
       kind: "message",
-      timestamp: ends[index] ?? timestamp,
+      // The earlier snapshot carries the message end time. This revision records turn settlement.
+      timestamp,
       operationId: input.operationId,
       role: "assistant",
       logicalMessageId: `message:${input.operationId}:assistant:${index + 1}`,
@@ -318,7 +319,8 @@ export class PersistedConversationLifecycle implements AgentConversationOwnerLif
       agentSessionId: this.agent.id,
       agentConversationId: this.conversationId,
       kind: "message",
-      timestamp: ends[index] ?? timestamp,
+      // The earlier snapshot carries the message end time. This revision records turn settlement.
+      timestamp,
       operationId: input.operationId,
       role: "assistant",
       logicalMessageId: `message:${input.operationId}:assistant:${index + 1}`,

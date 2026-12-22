@@ -111,6 +111,21 @@ describe("sending to a backend-scheduled controller", () => {
     expect(events.find((event) => event.kind === "turn_completed")!.result.operationId).toBe(turnId);
   }, 20_000);
 
+  test("an initial backend cause announces all messages with the backend turn id", async () => {
+    const fake = new FakeController({ scheduling: "backend" });
+    const { session, events } = await sessionWith(fake);
+    const head = session.prompt("head");
+    const steer = session.prompt({ text: "steer", delivery: "steer" });
+    await until(() => fake.sent.length === 2);
+    const ids = [head.id, steer.id];
+    const turnId = fake.startTurn({ chunks: ["the reply"] }, { messageIds: ids });
+    await Promise.all([head, steer]);
+    const lifecycle = events.filter(event =>
+      event.kind === "turn_started" || event.kind === "message_delivered" || event.kind === "turn_completed");
+    expect(lifecycle.map(event => event.kind)).toEqual(["turn_started", "message_delivered", "turn_completed"]);
+    expect(lifecycle[1]).toEqual({ kind: "message_delivered", ids, via: "backend_take", turnId });
+  }, 20_000);
+
   test("turn_took: a message folded into a running turn settles with that turn's result", async () => {
     const fake = new FakeController({ scheduling: "backend" });
     const { session } = await sessionWith(fake);

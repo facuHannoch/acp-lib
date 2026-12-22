@@ -123,13 +123,14 @@ export class BackendTurns {
   }
 
   /** `turn_took`: more folded into a turn that has not ended. False for an unknown or ended turn. */
-  took(event: TurnTook): boolean {
+  took(event: TurnTook): readonly string[] | undefined {
     const turn = this.#turns.get(event.turnId);
-    if (!turn) return false;
+    if (!turn) return;
+    const ids = [...new Set(event.cause.messageIds)].filter(id => !turn.messageIds.has(id));
     for (const id of event.cause.messageIds ?? []) turn.messageIds.add(id);
     this.#claim(event.cause.messageIds ?? []);
     turn.cause = mergeCause(turn.cause, event.cause);
-    return true;
+    return ids;
   }
 
   /** The turn ended (or was abandoned): the messages it took settle with `outcome`, and it is forgotten. */
@@ -267,7 +268,17 @@ const isBackendTurn = (item: { readonly kind: string }): item is BackendTurnItem
 
 /** A turn started earlier took more: extend it. One that is unknown to the session, or has ended, is logged and ignored. */
 export function reportTurnTook(host: BackendTurnHost, event: TurnTook): void {
-  if (!host.turns.took(event)) host.log.warn("controller_turn_took_ignored", { turnId: event.turnId });
+  const ids = host.turns.took(event);
+  if (!ids) {
+    host.log.warn("controller_turn_took_ignored", { turnId: event.turnId });
+    return;
+  }
+  // Takes reported while a turn waits are announced with its initial cause when it runs.
+  if (host.turns.running === event.turnId) announceBackendDelivery(host, event.turnId, ids);
+}
+
+function announceBackendDelivery(host: BackendTurnHost, turnId: string, ids: readonly string[]): void {
+  if (ids.length) host.emit({ kind: "message_delivered", ids, via: "backend_take", turnId });
 }
 
 /**
@@ -340,6 +351,7 @@ export async function runBackendTurn(host: BackendTurnHost, current: Conversatio
   host.turns.running = item.turnId;
   try {
     host.emit({ kind: "turn_started", turnId: item.turnId, cause: item.cause });
+    announceBackendDelivery(host, item.turnId, [...item.messageIds]);
     // The consumer's own handlers, when a message the turn took brought them: its stream and its
     // permission requests reach the consumer that sent the message, as for a turn the session sends.
     const streamHandlers = host.turns.handlersOf(item.messageIds);

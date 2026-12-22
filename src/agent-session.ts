@@ -2374,9 +2374,9 @@ export class AgentConversation implements AgentClient, Bridgeable {
         if (item.kind === "prompt" && this.admissions.has(item.turnId) && !await this.awaitAdmission(item)) return;
         if (item.kind === "prompt" && this.controller.conversationCapabilities.nativeSteering) {
           // Backend-scheduled: the session never combines or cancels to steer; the message settles with the turn that takes it.
-          const message = this.steering.prepareRun({ ...item, delivery: "queue" }) as PromptQueueItem;
-          this.backendTurnHost().markSent(message.turnId);
-          await sendToBackend(this.backendTurnHost(), this.controller, message);
+          const host = this.backendTurnHost();
+          host.markSent(item.turnId);
+          await sendToBackend(host, this.controller, item);
         } else if (item.kind === "prompt") {
           // A run of steer messages at the head of the queue goes out as one prompt.
           let reportDelivery: (() => void) | undefined;
