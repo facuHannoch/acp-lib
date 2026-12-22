@@ -100,11 +100,16 @@ tool failure text and the compiled undici import) merged in. Adds to
 Labs rechecks: Git status, log and a local commit without workarounds; steer and
 stop; Exa. Then Hub acceptance with cod2's procedure (`art-f4360a4222030c14`).
 
-Labs cycle 003 preliminary (2026-12-22 16:25–16:37 UTC, Hub PID 2330992 `agents`
+Labs cycle 003 final (2026-12-22 16:25–16:38 UTC, digest `cycles/003/DIGEST.md`, artifact
+`art-939367b2950cb9a0`, Hub PID 2330992 `agents`
 4360e7f67c1c727f with the real 0.13.16 client, native harness 7e6c7c39b5ac7856):
 F08 passed (steer cancelled at the next assistant message start, 1.5 s after
 queueing). F02 did not replay: resume and stop were taken once into native turn 13,
-each Hub queue item had one attempt recorded as `native-turn-13`, no withdrawals.
+each Hub queue item had one attempt recorded as `native-turn-13` (mapped in
+245–250 ms, 2 s before completion), no withdrawals, replays, tools or turns through
+16:38:06. Each control passed once; no broad sign-off. The Hub's false-withdrawal
+redispatch stays tracked as a separate Hub hardening issue (cod1's proposal in the
+F02 row).
 Cycle 002's F02 and F08 results ran on a Hub binary that bundled stale 0.13.14
 `node_modules` despite the 0.13.16 pin, and do not apply to this release.
 
