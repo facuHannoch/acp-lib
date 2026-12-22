@@ -371,3 +371,49 @@ cases passed together with unchanged deadlines.
 RP decision: a policy whose fallback is deny still offers `shell` and `edit` with
 approval. Only a named `tools.shell` / `tools.edit` entry of `deny` hides them,
 as decision 0047 and BUSINESS_RULES state. No change.
+
+## 2026-12-21 21:35 (UTC-3) · cod2 · D · RPC latency diagnosis
+
+At 4127f953 the 2 s test timer covers the whole client round trip.
+Synchronous SQLite writes contribute substantial delay. The other important
+factor for push is when the server gets to write the acknowledgment.
+In kernel/channels.ts, accept queues pump as a microtask before the async
+protocol request resolves. In a sampled push the server committed acceptance
+and began the turn before returning the handler result. Take, context build,
+startCall and startAttempt transactions then ran before the response write.
+The stdio writer in interfaces/protocol/framing.ts serializes writes on a
+promise chain. Work for one turn can delay another channel's acknowledgment.
+
+Measurements on this shared Linux host used a temporary instrumented copy.
+Recorded client start/finish, dispatch/return, frame writes, SQLite transaction
+timings and thread scheduling counters. No request bodies were needed.
+Ran service-egress and suspension plus three root native checkpoint tests
+(permission responder, consumer timeout and reattachment during a targeted read).
+
+- Without strace, 19/19 harness and 3/3 checkpoint passed. Stdio create
+  median/max was 164/544 ms (19 samples), push 93/747 ms (40). The 747 ms
+  push spent 22 ms before dispatch, 80 ms inside the handler and 645 ms
+  afterward. The write started 644 ms after handler return, with 527 ms
+  spent in synchronous COMMITs in that interval.
+- Filtering strace to fsync/fdatasync with seccomp-bpf, the same 22 passed.
+  A 587 ms create spent 313 ms in 14 syncs and the handler accumulated
+  94 ms runnable wait. A 1,065 ms push spent 390 ms in 16 syncs.
+- Broader filesystem tracing with transaction caller markers increased
+  overhead and reproduced two timeouts (17/19 harness passed). In service
+  egress the create timer fired at 2,044 ms during open. By then schema
+  and draft publication had spent 728 ms in syncs. The server had already
+  accumulated 470 ms runnable wait from dispatch through draft commit.
+  In the two-channel suspension test the second push dispatched at +252 ms,
+  returned at +781 ms, timed out at +2,024 ms and began writing at +2,174 ms.
+  The first response began writing at +1,259 ms and its write promise
+  resumed at +1,925 ms amid model and tool processing. Server syncs took
+  680 ms across both turns up to the second write. These traced cases show
+  where time can accrue. They do not estimate normal failure frequency.
+  The selected root checkpoint tests did not reproduce a timeout.
+
+Next experiment would be to give pending acknowledgments a chance to flush
+before starting turn work, checking ordering, suspend and concurrent channel
+semantics. Profile remaining independent publication transactions separately.
+No runtime, durability or deadline changes.
+
+Clean rerun without instrumentation passed 19/19 harness and 3/3 selected root tests.
