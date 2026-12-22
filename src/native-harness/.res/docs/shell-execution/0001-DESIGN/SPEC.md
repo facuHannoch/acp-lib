@@ -223,6 +223,11 @@ references can't be kept. Codex's config include and exclude lists work the
 same way. A test verifies that `env` inside a command shows no provider
 key.
 
+The runner inherits Git's `GIT_CONFIG_COUNT` and indexed
+`GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` pairs as a group. The indexed key
+names are exempt from the name filter. If the group is incomplete or any
+required member is a harness credential reference, the runner drops the group.
+
 **Boundary.** Commands run as the harness's user, as in OpenCode, Pi and Hermes.
 Approval is the safety mechanism, not isolation: an approved command can reach
 anything that user can. Deployments that need isolation run the harness inside

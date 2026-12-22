@@ -16,12 +16,29 @@ function childEnvironment(config: ManagedConfig | undefined, env: Record<string,
   }
   const keep = new Set(config?.shell?.keepEnv);
   const child: Record<string, string> = Object.create(null);
-  for (const [name, value] of Object.entries(env)) {
+  const entries = Object.entries(env);
+  for (const [name, value] of entries) {
+    if (/^GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_[0-9]+)$/.test(name)) continue;
     if (value === undefined || credentials.has(name)) continue;
     if (!keep.has(name) && /KEY|SECRET|TOKEN|PASSWORD/i.test(name)) continue;
     child[name] = value;
   }
-  return child;
+  // Git rejects a count with missing pairs. Forward the whole group only
+  // after checking that every member is present and may be inherited.
+  const count = env.GIT_CONFIG_COUNT;
+  if (count === undefined || !/^[0-9]+$/.test(count) || credentials.has("GIT_CONFIG_COUNT")) return child;
+  const size = Number(count);
+  if (size > (entries.length - 1) / 2) return child;
+
+  const gitConfig: Record<string, string> = { GIT_CONFIG_COUNT: count };
+  for (let index = 0; index < size; index++) {
+    for (const name of [`GIT_CONFIG_KEY_${index}`, `GIT_CONFIG_VALUE_${index}`]) {
+      const value = env[name];
+      if (value === undefined || credentials.has(name)) return child;
+      gitConfig[name] = value;
+    }
+  }
+  return Object.assign(child, gitConfig);
 }
 
 const graceMs = 250;

@@ -29,6 +29,11 @@ Preserve the invocation and paired result rules of 0021.
 Reserve `shell`, `edit`, `shell_job` and `read_tool_result` against catalog use.
 The latter two are exempt from policy and restricted to the calling channel.
 
+The runner inherits Git's `GIT_CONFIG_COUNT` and indexed
+`GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` pairs as a group. The indexed key
+names are exempt from the name filter. If the group is incomplete or any
+required member is a harness credential reference, the runner drops the group.
+
 ## Compatibility
 
 Existing configs need no new fields. Even legacy allow asks for shell and edit.

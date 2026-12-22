@@ -30,6 +30,23 @@ test("runner filters credential references before keepEnv and preserves ordinary
   expect(output).not.toContain("hidden");
 });
 
+test("runner forwards complete Git config groups and drops incomplete ones", async () => {
+  for (const count of ["1", "2"]) {
+    const execution = bashRunner(undefined, {
+      PATH: "/usr/bin", GIT_CONFIG_COUNT: count, GIT_CONFIG_KEY_0: "harnessfixture.marker",
+      GIT_CONFIG_VALUE_0: "inherited",
+    });
+    let output = "";
+    const result = await run(request(
+      count === "1" ? "git config --get harnessfixture.marker" : 'git --version && env',
+      { output(_, chunk) { output += Buffer.from(chunk); } },
+    ), execution);
+    expect(result).toMatchObject({ exitCode: 0 });
+    if (count === "1") expect(output.trim()).toBe("inherited");
+    else expect(output).not.toContain("GIT_CONFIG_");
+  }
+});
+
 for (const mode of ["timeout", "interrupt", "exit"] as const) test(`group cleanup on ${mode} even with a child holding the pipe`, async () => {
   const abort = new AbortController();
   let text = "";
