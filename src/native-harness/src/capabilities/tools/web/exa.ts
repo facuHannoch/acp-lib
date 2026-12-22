@@ -69,7 +69,11 @@ export async function runExa(input: { operation: "web_search" | "web_fetch"; arg
     return content === undefined ? failed("result_too_large", usage) : { ok: true, content, usage };
   } catch (error) {
     const result = failed(cause ?? (error instanceof ExaResponseLimit ? "response_too_large" : "provider_error"));
-    return !result.ok && !cause && error instanceof ServiceTransportError ? { ...result, message: error.message } : result;
+    if (result.ok || cause) return result;
+    if (error instanceof ServiceTransportError) return { ...result, message: error.message };
+    // Name the unexpected cause without its message, which may carry a URL or credential.
+    const name = error instanceof Error && /^[A-Za-z][\w.]{0,63}$/.test(error.name) ? error.name : "unknown error";
+    return result.code === "provider_error" ? { ...result, message: `${result.message}: ${name}` } : result;
   }
   finally { clearTimeout(timeout); input.signal?.removeEventListener("abort", abort); }
 }

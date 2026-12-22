@@ -226,3 +226,15 @@ test("hosted production response stream is destroyed on deadline", async () => {
   expect(result).toMatchObject({ ok: false, code: "tool_timeout", usage: {} });
   expect(response?.destroyed).toBe(true);
 });
+
+test("an unexpected transport error names its kind but never its message", async () => {
+  for (const [thrown, cause] of [
+    [new TypeError("https://api.exa.ai/search?key=secret-key failed"), "TypeError"],
+    [new Error("Cannot find module 'undici/package.json'"), "Error"],
+    ["not an error", "unknown error"],
+  ] as const) {
+    const transport: ExaTransport = async () => { throw thrown; };
+    const result = await runExa({ operation: "web_search", args: { query: "q" }, key: "secret-key", transport });
+    expect(result).toEqual({ ok: false, code: "provider_error", message: `Web provider request failed: ${cause}`, usage: {} });
+  }
+});
