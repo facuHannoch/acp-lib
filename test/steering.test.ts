@@ -139,6 +139,42 @@ describe("steering: delivery at a tool boundary", () => {
   });
 });
 
+describe("steering: delivery between assistant messages", () => {
+  test("a steer is delivered when a later assistant message starts and no tool runs", async () => {
+    const { session, events } = await open();
+    const first = session.prompt("Wait for the reply and tell me when it arrives.");
+    await sleep(150);
+    const steered = session.prompt({ text: "The reply arrived.", delivery: "steer" });
+    const firstResult = await first;
+    await steered;
+
+    expect(firstResult.stopReason).toBe("cancelled");
+    expect(firstResult.endedBy).toBe("steer");
+    expect(firstResult.followedBy).toEqual([steered.id]);
+    // Cancelled when the second message started, not after all four.
+    expect(firstResult.text).not.toContain("check 2");
+    expect(ofKind(events, "message_delivered")).toEqual([
+      { kind: "message_delivered", ids: [steered.id], via: "message_boundary", turnId: steered.id },
+    ]);
+  });
+
+  test("a message that starts while a tool runs does not cancel: the steer waits for the tool", async () => {
+    const { session, events } = await open();
+    let steered!: ReturnType<AgentSession["prompt"]>;
+    const first = promptWithToolHook(session, "Read a.txt while you talk about it.", () => {
+      steered = session.prompt({ text: LENGTHS, delivery: "steer" });
+    });
+    const firstResult = await first;
+    await steered;
+
+    // The second message started while the read ran and did not end the turn; the read settling did.
+    expect(firstResult.endedBy).toBe("steer");
+    expect(firstResult.text).toContain("Still reading");
+    expect(firstResult.text).not.toContain("Done reading");
+    expect(ofKind(events, "message_delivered")[0]).toMatchObject({ ids: [steered.id], via: "tool_boundary" });
+  });
+});
+
 describe("steering: interrupt, combining and withdrawing", () => {
   test("interrupt() cancels at any moment and the pending steer message is sent", async () => {
     const { session, events } = await open();

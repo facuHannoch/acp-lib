@@ -3543,6 +3543,7 @@ export class AgentConversation implements AgentClient, Bridgeable {
         return this.supervisedPrompt(controller, operationId, kind, dispatched);
       },
       get supervising() { return session.activeSupervisor !== null; },
+      get supervisedToolsInFlight() { return session.activeSupervisor?.tools.inFlight; },
       persistence: {
         get v2Transcript() { return session.v2Transcript; },
         appendTranscript: (line) => this.appendTranscript(line),

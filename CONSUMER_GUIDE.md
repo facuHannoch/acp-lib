@@ -2408,11 +2408,14 @@ SQLite file and one audit destination; different storage locations need a second
 A prompt sent while a turn runs waits. How it waits is its **delivery**:
 
 - `"queue"`: it runs after the running turn ends, as its own turn.
-- `"steer"` (the default): it is delivered at the next tool boundary. The library cancels the running turn once a
-  tool call has settled and nothing else is running, then sends the message, so the agent gets the
-  information without losing the work it has done. If the turn ends first, the message is sent as the
-  next prompt, so a message is never delivered later than the end of the turn. A text-only turn is not
-  cut short: use `interrupt()` for that.
+- `"steer"` (the default): it is delivered at the next boundary where no tool is running. The library
+  cancels the running turn once a tool call has settled and nothing else is running, or once the agent
+  starts another assistant message while no tool call is running, then sends the message, so the agent
+  gets the information without losing the work it has done. Steering never stops a running tool. ACP
+  reports no end of a message, so the start of the next one is the boundary. If the turn ends first, the
+  message is sent as the next prompt, so a message is never delivered later than the end of the turn. A
+  single message is not cut short: use `interrupt()` for that. Native harnesses take a steer into the
+  running turn without cancelling it (`via: "backend_take"`).
 
 ```ts
 const turn = conversation.prompt("Refactor the parser.");
@@ -2480,7 +2483,7 @@ Messages that had to wait emit events on the conversation event stream:
 |---|---|
 | `message_pending { id, delivery }` | Accepted and waiting. `delivery` is the mode in effect: `"queue"` while the running operation is not a consumer prompt turn (a handoff, a configuration change). |
 | `message_status { id, status, turnId? }` | Live delivery progress for an individual prompt. See [Message status](#message-status). |
-| `message_delivered { ids, via, turnId }` | Sent to the agent. `ids` lists every message in the prompt; `via` is `"tool_boundary"`, `"interrupt"` or `"turn_end"`. |
+| `message_delivered { ids, via, turnId }` | Sent to the agent. `ids` lists every message in the prompt; `via` is `"tool_boundary"`, `"message_boundary"`, `"interrupt"`, `"turn_end"`, `"stall"` or `"backend_take"`. |
 | `message_withdrawn { id }` | Removed before delivery. |
 
 A turn cancelled by steering or by `interrupt()` carries `endedBy: "steer" | "interrupt"` and

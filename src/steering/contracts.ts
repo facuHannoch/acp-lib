@@ -8,8 +8,9 @@ import type { MessageStatus, MessageStatusEvent } from "../message-status.ts";
 /**
  * How a prompt sent while a turn is running waits.
  *
- * - `steer`: delivered at the next tool boundary, by cancelling the running turn and sending the
- *   message (together with any other `steer` messages waiting at the head of the queue).
+ * - `steer`: delivered at the next boundary where no tool runs (a tool call settled, or a new assistant
+ *   message started), by cancelling the running turn and sending the message (together with any other
+ *   `steer` messages waiting at the head of the queue).
  * - `queue`: delivered after the running turn ends, as its own turn.
  */
 export type PromptDelivery = "steer" | "queue";
@@ -18,7 +19,13 @@ export type PromptDelivery = "steer" | "queue";
 export type PendingMessageId = string;
 
 /** Why a pending message was delivered. Backend take associates the message with a backend-scheduled turn. */
-export type MessageDeliveryVia = "tool_boundary" | "interrupt" | "turn_end" | "stall" | "backend_take";
+export type MessageDeliveryVia =
+  | "tool_boundary"
+  | "message_boundary"
+  | "interrupt"
+  | "turn_end"
+  | "stall"
+  | "backend_take";
 
 /** Why a turn was cancelled. Reported only when the turn really ended cancelled. */
 export type PromptEndedBy = "steer" | "interrupt" | "stalled" | "error";

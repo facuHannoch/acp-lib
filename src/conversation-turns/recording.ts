@@ -39,6 +39,8 @@ export function createTurnRecording(
 ): TurnRecording {
   const chunks: string[] = [];
   const response = new ResponseAccumulator();
+  // Assistant messages this turn has started, for steering at the start of the next one.
+  let responseMessages = 0;
   let assistantOrdinal = 0;
   let assistantMessage: {
     readonly id: string;
@@ -148,6 +150,10 @@ export function createTurnRecording(
         if (current.revision === 0) flushAssistantMessage("in_progress");
       }
       consumer?.onResponseChunk?.(chunk);
+      // A later message starting means the previous one is complete: a waiting steer may go now.
+      if (chunk.startsMessage && responseMessages++ > 0) {
+        ctx.steering.messageBoundary(turnId, ctx.supervisedToolsInFlight);
+      }
     },
     onActivity: (event) => {
       // The message snapshot must enter the shared queue before an activity first seen

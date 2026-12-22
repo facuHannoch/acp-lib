@@ -142,6 +142,10 @@ function prompt(message: any): void {
       result: { stopReason: "end_turn", usage: { totalTokens: active.tokens, inputTokens: 5, outputTokens: active.tokens - 5 } },
     });
   };
+  const sayIn = (messageId: string, chunk: string): void => {
+    active.tokens += 2;
+    update(sessionId, { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text: chunk } });
+  };
   const tool = (toolCallId: string, title: string, status: string): void =>
     update(sessionId, { sessionUpdate: "tool_call", toolCallId, title, kind: "read", status });
   const toolDone = (toolCallId: string, output: string, status = "completed"): void =>
@@ -199,6 +203,24 @@ function prompt(message: any): void {
       }
     }, 20_000);
     if (killTool) active.onCancel.push(() => clearTimeout(survivor));
+  } else if (route === "waiting") {
+    // Like the Codex lab driver: one turn that keeps reporting it is waiting, in separate messages,
+    // with no tool call between them.
+    for (let index = 0; index < 4; index += 1) {
+      later(40 + 400 * index, () => sayIn(`wait-${index}`, `Still waiting, check ${index}. `));
+    }
+    later(40 + 400 * 4, finish);
+  } else if (route === "talking-tool") {
+    // A new message starts while a tool call is still running; the tool settles later.
+    later(40, () => sayIn("tt-0", "Starting the read. "));
+    later(80, () => tool("tt-read", "read a.txt", "in_progress"));
+    later(300, () => sayIn("tt-1", "Still reading. "));
+    later(700, () => {
+      session.read.push("kiwi");
+      toolDone("tt-read", "kiwi");
+    });
+    later(1100, () => sayIn("tt-2", "Done reading. "));
+    later(1500, finish);
   } else if (route === "ok") {
     later(40, () => say("OK"));
     later(90, finish);
@@ -232,6 +254,8 @@ function routeOf(text: string): string {
   if (/single step using parallel|parallel tool calls/i.test(text)) return "parallel";
   if (/one at a time/i.test(text)) return "sequential";
   if (/lighthouse keeper/i.test(text)) return "story";
+  if (/Wait for the reply/i.test(text)) return "waiting";
+  if (/Read a\.txt while you talk/i.test(text)) return "talking-tool";
   if (/sleep 20/i.test(text)) return "sleep";
   if (/just the word OK/i.test(text)) return "ok";
   if (/What did a\.txt contain/i.test(text)) return "memory";

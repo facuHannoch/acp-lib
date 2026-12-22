@@ -27,7 +27,12 @@ interface ActiveTurn {
   readonly turnId: string;
   readonly tools: ToolTracker;
   endedBy?: PromptEndedBy;
+  /** Where a steer cancelled the turn. */
+  steeredAt?: SteerBoundary;
 }
+
+/** The two places a steer is delivered: after a tool call settles, or when a new assistant message starts. */
+type SteerBoundary = "tool_boundary" | "message_boundary";
 
 
 /** A prompt the consumer started and that steering may cancel. Hidden or internal turns are not. */
@@ -47,6 +52,8 @@ export class SteeringController<T extends { readonly kind: string }> {
   #heldBy: string | null = null;
   /** How the previous turn ended, for the `via` of the next delivery. */
   #previousEndedBy: PromptEndedBy | null = null;
+  /** Where the previous turn was steered, when it ended cancelled by a steer. */
+  #previousSteeredAt: SteerBoundary | null = null;
   /** Where `takeNext()` took the last item from: the items after it in the FIFO start there. */
   #takenAt = 0;
 
@@ -142,19 +149,34 @@ export class SteeringController<T extends { readonly kind: string }> {
     if (!active || active.turnId !== turnId) return;
     if (event.kind !== "tool" && event.kind !== "tool_update") return;
     const settled = active.tools.observe(event);
-    if (settled && active.tools.inFlight === 0) this.#boundary(active);
+    if (settled && active.tools.inFlight === 0) this.#boundary(active, "tool_boundary");
   }
 
   toolBoundary(turnId: string): void {
-    if (this.#active?.turnId === turnId) this.#boundary(this.#active);
+    if (this.#active?.turnId === turnId) this.#boundary(this.#active, "tool_boundary");
   }
 
-  /** A tool call has settled and nothing else is running: send the head of the queue if it steers. */
-  #boundary(active: ActiveTurn): void {
+  /**
+   * The running turn started another assistant message: the previous one is complete. ACP reports no
+   * end of a message, so the start of the next one is the earliest point known to be between messages.
+   * A steer is sent here only when no tool call is running, so steering never stops a tool. Without this
+   * a turn that keeps talking without tools would hold a steer until it ends. `toolsInFlight` is the
+   * supervisor's count when one tracks the turn's tools; otherwise this controller's own count is used.
+   */
+  messageBoundary(turnId: string, toolsInFlight?: number): void {
+    const active = this.#active;
+    if (!active || active.turnId !== turnId) return;
+    if ((toolsInFlight ?? active.tools.inFlight) > 0) return;
+    this.#boundary(active, "message_boundary");
+  }
+
+  /** Nothing is running at `at`: send the head of the queue if it steers. */
+  #boundary(active: ActiveTurn, at: SteerBoundary): void {
     if (active.endedBy) return;
     const head = this.host.queue.peek();
     if (!head || !isConsumerPrompt(head) || head.delivery !== "steer") return;
     active.endedBy = "steer";
+    active.steeredAt = at;
     this.host.cancelProviderTurn();
   }
 
@@ -172,6 +194,7 @@ export class SteeringController<T extends { readonly kind: string }> {
     if (this.#active && stopReason && stopReason !== "cancelled") this.#release();
     const endedBy = this.#active?.endedBy;
     this.#previousEndedBy = endedBy && stopReason === "cancelled" ? endedBy : null;
+    this.#previousSteeredAt = this.#previousEndedBy === "steer" ? this.#active?.steeredAt ?? "tool_boundary" : null;
     this.#active = null;
   }
 
@@ -218,7 +241,7 @@ export class SteeringController<T extends { readonly kind: string }> {
 
   #via(): MessageDeliveryVia {
     return this.#previousEndedBy === "stalled" ? "stall" : this.#previousEndedBy === "steer"
-      ? "tool_boundary"
+      ? this.#previousSteeredAt ?? "tool_boundary"
       : this.#previousEndedBy === "interrupt"
         ? "interrupt"
         : "turn_end";

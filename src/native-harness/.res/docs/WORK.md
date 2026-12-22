@@ -43,6 +43,7 @@ amendment is proposed.
 | --- | --- | --- |
 | Git status and log failed inside shell (transcript 529) | Fixed locally at `9caf16a8` | Shell environment filtering now keeps or drops a Git config group as a whole. |
 | Stale resume reached the model three times, the last after stop (entries 466, 939, 1210) | acp-client part landed at `be53e68f`, Hub fix open | acp-client now announces `message_delivered` with the native turn ID and `via: "backend_take"`, and no longer emits the queue delivery event with the prompt ID. The replay came from the Hub inferring a withdrawal when no operation ID was reported. The Hub's leader check assumes `turnId === ownId`, so a waiting steer that later heads a new native turn is treated as a non-leader. Needs a Hub change, then a labs recheck after release. |
+| Labs cycle 001 F08: a redirected reply waited about 8 minutes in a Codex driver whose turn kept writing messages without tools | Improved locally, ships with the next alpha | Not a bug: steers for ACP agents were delivered only after a tool call settled. acp-client now also delivers a waiting steer when the agent starts another assistant message while no tool runs (`via: "message_boundary"`). Steering still never stops a running tool. Native harnesses keep taking steers into the running turn. |
 
 ## Priorities
 

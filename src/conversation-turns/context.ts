@@ -65,6 +65,8 @@ export interface TurnRunContext {
   ): Promise<PromptResult>;
   /** Whether an operation supervisor is attached (it then routes activity to steering itself). */
   readonly supervising: boolean;
+  /** Tool calls the attached supervisor sees running, or undefined when none is attached. */
+  readonly supervisedToolsInFlight: number | undefined;
 
   readonly persistence: {
     /** Managed mode's v2 transcript runtime, or null. */
@@ -93,7 +95,7 @@ export interface TurnRunContext {
     ): Promise<OperationMeteringRecord>;
   };
 
-  readonly steering: Pick<SteeringController<{ readonly kind: string }>, "observeActivity" | "resultFields">;
+  readonly steering: Pick<SteeringController<{ readonly kind: string }>, "observeActivity" | "messageBoundary" | "resultFields">;
 
   readonly owner: {
     /** Set for conversations of an `Agent` (Agent-owned mode). */
