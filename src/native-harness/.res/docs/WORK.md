@@ -37,6 +37,13 @@ amendment is proposed.
 | [Tools and callbacks 0004 · Reminder and routine tools](tools-and-callbacks/0004-DESIGN-reminder-tools/SPEC.md) | R-H1 assigned | Cod1a drafts the one-off wire contract from `723d438` and Clad1a reviews. Approval unlocks acp-client R8 wire work. [Plan](tools-and-callbacks/0004-DESIGN-reminder-tools/PLAN.md). |
 | [MCP client 0001 · Server tools](mcp-client/0001-DESIGN/SPEC.md) | Proposed for v1 | Start with the SDK probe and contract, then stdio, HTTPS and launcher acceptance. [Plan](mcp-client/0001-DESIGN/PLAN.md). |
 
+## Labs case 001 findings
+
+| Finding | Status | Notes |
+| --- | --- | --- |
+| Git status and log failed inside shell (transcript 529) | Fixed locally at `9caf16a8` | Shell environment filtering now keeps or drops a Git config group as a whole. |
+| Stale resume reached the model three times, the last after stop (entries 466, 939, 1210) | acp-client part landed at `be53e68f`, Hub fix open | acp-client now announces `message_delivered` with the native turn ID and `via: "backend_take"`, and no longer emits the queue delivery event with the prompt ID. The replay came from the Hub inferring a withdrawal when no operation ID was reported. The Hub's leader check assumes `turnId === ownId`, so a waiting steer that later heads a new native turn is treated as a non-leader. Needs a Hub change, then a labs recheck after release. |
+
 ## Priorities
 
 The [tool implementation plan](tools-and-callbacks/PLAN.md) tracks the order,
