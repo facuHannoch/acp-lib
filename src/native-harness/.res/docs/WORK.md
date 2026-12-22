@@ -83,7 +83,23 @@ can move at a clean handoff.
 [Business rules](BUSINESS_RULES.md) track adjustable defaults and behavioral
 tradeoffs alongside the specs that own them.
 
-## Release 0.13.15e-alpha.1
+## Release 0.13.16e-alpha.1
+
+Prepared 2026-12-22 by harneus-b on `aiagent/harneus-b`, with `c` (`d0c86f03`,
+tool failure text and the compiled undici import) merged in. Adds to
+0.13.15-e-alpha.2:
+
+- Git config groups kept whole in shell commands (labs F01, `9caf16a8`).
+- Native turn delivery announced with `via: "backend_take"` (acp-client part of
+  labs F02, `be53e68f`). The Hub part is still open.
+- Steers for ACP agents also delivered when a new assistant message starts with
+  no tool running, `via: "message_boundary"` (labs F08, `aacd2650`).
+- Type of service skipped on tunneled web service sockets (`7e25a618`).
+
+Labs rechecks: Git status, log and a local commit without workarounds; steer and
+stop; Exa. Then Hub acceptance with cod2's procedure (`art-f4360a4222030c14`).
+
+## Release 0.13.15e-alpha.1 (published as 0.13.15-e-alpha.1 and .2)
 
 Prepared 2026-12-21 (UTC-3) by harneus-b on `aiagent/harneus-b`, a fast-forward
 of `c` (`f6e91582`). Not pushed or published. It includes:
