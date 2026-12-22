@@ -100,6 +100,14 @@ tool failure text and the compiled undici import) merged in. Adds to
 Labs rechecks: Git status, log and a local commit without workarounds; steer and
 stop; Exa. Then Hub acceptance with cod2's procedure (`art-f4360a4222030c14`).
 
+Labs cycle 003 preliminary (2026-12-22 16:25–16:37 UTC, Hub PID 2330992 `agents`
+4360e7f67c1c727f with the real 0.13.16 client, native harness 7e6c7c39b5ac7856):
+F08 passed (steer cancelled at the next assistant message start, 1.5 s after
+queueing). F02 did not replay: resume and stop were taken once into native turn 13,
+each Hub queue item had one attempt recorded as `native-turn-13`, no withdrawals.
+Cycle 002's F02 and F08 results ran on a Hub binary that bundled stale 0.13.14
+`node_modules` despite the 0.13.16 pin, and do not apply to this release.
+
 ## Release 0.13.15e-alpha.1 (published as 0.13.15-e-alpha.1 and .2)
 
 Prepared 2026-12-21 (UTC-3) by harneus-b on `aiagent/harneus-b`, a fast-forward
