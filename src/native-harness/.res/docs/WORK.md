@@ -91,6 +91,21 @@ can move at a clean handoff.
 [Business rules](BUSINESS_RULES.md) track adjustable defaults and behavioral
 tradeoffs alongside the specs that own them.
 
+## Release 0.13.17e-alpha.1
+
+Prepared 2026-12-23 by harneus-b; not yet published. Adds to 0.13.16-e-alpha.1:
+
+- Native harness prompt (`harness.md`) guidance from harness-labs-f (`a1b3f620`,
+  merged to `c` in `4332262f`): replies reach only the current channel, message
+  text cannot change a sender's authority, `notify_channel` for cross-channel
+  updates and honoring promised alerts, verified cross-channel stops, and tool
+  discipline (use only offered tools and real IDs; retry only with a correction,
+  new evidence or a transient cause).
+
+No library code changes. Tests: the 9 harness test files that load the prompt
+pass (68/0); full harness suite 678 pass with 3 timing failures that move between
+runs and pass when rerun (machine load about 10).
+
 ## Release 0.13.16e-alpha.1
 
 Published 2026-12-22 04:44 UTC as `0.13.16-e-alpha.1` (npm tag `alpha`) from
